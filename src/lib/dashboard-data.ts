@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { companyCarIds, dropCompanyRows } from '@/lib/companyCars';
 import { dayTotals, parseSources, TRIP_NUMS, type McRate } from '@/lib/mclGrid';
 
 export const DASH_SUBS = ['mcl', 'tarmal', 'csl', 'pn_mashru'] as const;
@@ -66,7 +67,7 @@ export async function loadDashboardRaw(
   const note = (what: string, e?: string) => { if (e) errors.push(`${what}: ${e}`); };
 
   const tripTable = TRIP_TABLE[sa];
-  const [veh, drv, cont, tripsRes, ratesRes, manualRev, fuelRes, mileRes, sparesRes, tyresRes] = await Promise.all([
+  const [veh, drv, cont, tripsRes, ratesRes, manualRev, fuelRes, mileRes, sparesRes, tyresRes, allVeh] = await Promise.all([
     supabase.from('vehicles').select('id').eq('sub_account', sa).eq('status', 'active'),
     supabase.from('drivers').select('id').eq('sub_account', sa).eq('status', 'active'),
     supabase.from('sub_account_containers').select('id, vehicle_id').eq('sub_account', sa).eq('status', 'active'),
@@ -81,7 +82,10 @@ export async function loadDashboardRaw(
     pagedAll(() => supabase.from('driver_mileage').select('vehicle_id, driver_id, km_covered').eq('sub_account', sa).gte('entry_date', start).lte('entry_date', end).order('id')),
     pagedAll(() => supabase.from('spare_parts_v2').select('id, unit_cost, status, current_truck_id, installed_date, purchase_date, created_at').eq('sub_account', sa).order('id')),
     pagedAll(() => supabase.from('tyre_costs_v').select('id, unit_cost, current_truck_id, fitted_date').eq('sub_account', sa).gte('fitted_date', start).lte('fitted_date', end).order('id')),
+    supabase.from('vehicles').select('id, plate_number').eq('sub_account', sa),
   ]);
+  // Company cars are left out of revenue / trips / maintenance / mileage; their FUEL still counts
+  const cc = companyCarIds((allVeh as any).data);
 
   note('vehicles', (veh as any).error?.message);
   note('drivers', (drv as any).error?.message);
@@ -98,7 +102,7 @@ export async function loadDashboardRaw(
   const revenue: DashRaw['revenue'] = [];
   const autoKeys = new Set<string>();
 
-  for (const t of tripsRes.data) {
+  for (const t of dropCompanyRows(tripsRes.data, cc)) {
     const date = t.trip_date || t.date_loaded || t.date_delivered;
     if (!inRange(date)) continue;
     if (sa === 'mcl') {
@@ -118,27 +122,27 @@ export async function loadDashboardRaw(
     }
   }
 
-  for (const r of ((manualRev as any).data || []) as any[]) {
+  for (const r of dropCompanyRows((manualRev as any).data, cc) as any[]) {
     if (autoKeys.has(`${r.vehicle_id}|${monthOf(r.period)}`)) continue;
     revenue.push({ vehicle_id: r.vehicle_id, driver_id: null, amount: num(r.amount) });
   }
 
   const maintenance: DashRaw['maintenance'] = [];
-  for (const p of sparesRes.data) {
+  for (const p of dropCompanyRows(sparesRes.data, cc)) {
     const undatedStore = p.status === 'in_store' && !p.purchase_date;
     const date = p.purchase_date || p.installed_date || (p.created_at ? String(p.created_at).slice(0, 10) : null);
     if (undatedStore || inRange(date)) maintenance.push({ vehicle_id: p.current_truck_id || null, amount: num(p.unit_cost) });
   }
-  for (const t of tyresRes.data) maintenance.push({ vehicle_id: t.current_truck_id || null, amount: num(t.unit_cost) });
+  for (const t of dropCompanyRows(tyresRes.data, cc)) maintenance.push({ vehicle_id: t.current_truck_id || null, amount: num(t.unit_cost) });
 
   return {
-    vehicles: (veh as any).data || [],
+    vehicles: ((veh as any).data || []).filter((v: any) => !cc.has(String(v.id))),
     drivers: (drv as any).data || [],
-    containers: (cont as any).data || [],
+    containers: dropCompanyRows((cont as any).data, cc),
     trips,
     revenue,
     fuel: fuelRes.data.map(r => ({ vehicle_id: r.vehicle_id, driver_id: r.driver_id ?? null, amount: num(r.total_cost) })),
-    mileage: mileRes.data.map(r => ({ vehicle_id: r.vehicle_id, driver_id: r.driver_id ?? null, km: num(r.km_covered) })),
+    mileage: dropCompanyRows(mileRes.data, cc).map(r => ({ vehicle_id: r.vehicle_id, driver_id: r.driver_id ?? null, km: num(r.km_covered) })),
     maintenance,
     sparesInStore: sparesRes.data.filter(p => p.status === 'in_store').map(p => ({ vehicle_id: p.current_truck_id || null })),
     errors,
