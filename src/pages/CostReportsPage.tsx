@@ -1,4 +1,5 @@
 import { spareDate, spareInPeriod } from '@/lib/spareDates';
+import { companyCarIds, isCompanyRow, isCompanyPlate } from '@/lib/companyCars';
 import { useTruckDriverFilter, TruckDriverBar } from '@/components/TruckDriverFilter';
 import { useEffect, useState, useCallback, useMemo, Fragment, type ReactNode } from 'react';
 import { FileText, Plus, Trash2, Download, Upload, ChevronDown, ChevronRight, Pencil, Check, X } from 'lucide-react';
@@ -176,10 +177,14 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
   // (same rule as the Spare Parts page filters, see lib/spareDates). Nothing is carried into other months.
   // A spare that is on a truck is charged to that truck; store / office / unassigned spares go to "Unallocated (store/office)".
   const periodStart = `${fromM}-01`, periodEnd = endOfMonth(toM);
+  const ccIds = useMemo(() => companyCarIds(d.vehicles), [d.vehicles]);
+  // company cars are not part of the cost/profit report (their fuel stays on the Fuel page)
+  const reportVehicles = useMemo(() => d.vehicles.filter((v: any) => !isCompanyPlate(v.plate_number)), [d.vehicles]);
   const spareItems = useMemo(() => d.parts
+    .filter((p: any) => !isCompanyRow(p, ccIds))
     .filter((p: any) => spareInPeriod(p, periodStart, periodEnd))
     .map((p: any) => ({ date: spareDate(p) || '—', truck: p.current_truck_id || null, name: `${p.part_name || 'Spare'} ${p.serial_number || ''}`.trim(), cost: Number(p.unit_cost || 0), sub: p.sub_account, status: p.status, undatedStore: false })),
-  [d.parts, periodStart, periodEnd]);
+  [d.parts, periodStart, periodEnd, ccIds]);
   // Spares bought in the period that are not on a truck (store, office, repair, retired)
   const sparesNoTruck = useMemo(() => spareItems.filter((i: any) => !i.truck).reduce((a: number, i: any) => a + i.cost, 0), [spareItems]);
   // MCL auto revenue per truck and month: [{ vehicle_id, month, trips, tons, amount }]
@@ -216,7 +221,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
   const salariesF = useMemo(() => (tdf.driver === 'all' ? d.salaries : d.salaries.filter((x: any) => x.driver_id === tdf.driver)), [d.salaries, tdf.driver]);
 
   const rows = useMemo(() => {
-    const trucks = d.vehicles.filter((v: any) => (truck === 'all' || v.id === truck) && tdf.okRow(v.id, null));
+    const trucks = reportVehicles.filter((v: any) => (truck === 'all' || v.id === truck) && tdf.okRow(v.id, null));
     const sum = (arr: any[], key: string, id: string, f: string) => arr.filter(x => x[key] === id).reduce((a, x) => a + Number(x[f] || 0), 0);
     return trucks.map((v: any) => {
       // trucks with MCL trip-sheet revenue use it automatically; others use the Revenue tab entries
@@ -508,7 +513,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
         <div><label className={labelCls}>Driver</label>
           <select value={tdf.driver} onChange={e => tdf.setDriver(e.target.value)} className={inputCls}><option value="all">All drivers</option>{tdf.drivers.map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
         <div><label className={labelCls}>Truck</label>
-          <select value={truck} onChange={e => setTruck(e.target.value)} className={inputCls}><option value="all">All trucks</option>{d.vehicles.map((v: any) => <option key={v.id} value={v.id}>{v.plate_number}{effSub === 'all' ? ` (${subLabel(v.sub_account)})` : ''}</option>)}</select></div>
+          <select value={truck} onChange={e => setTruck(e.target.value)} className={inputCls}><option value="all">All trucks</option>{reportVehicles.map((v: any) => <option key={v.id} value={v.id}>{v.plate_number}{effSub === 'all' ? ` (${subLabel(v.sub_account)})` : ''}</option>)}</select></div>
       </div>
 
       <div className="flex flex-wrap gap-1 border-b border-slate-200">
@@ -626,7 +631,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
                   <table className="data-table">
                     <thead><tr><th>Truck</th>{effSub === 'all' && <th>Sub-account</th>}<th>Insurance (KES)</th><th>Loans (KES)</th><th>Driver allowance (KES)</th><th className="text-right">Saved this month</th></tr></thead>
                     <tbody>
-                      {d.vehicles.filter((v: any) => (truck === 'all' || v.id === truck) && tdf.okRow(v.id, null)).map((v: any) => {
+                      {reportVehicles.filter((v: any) => (truck === 'all' || v.id === truck) && tdf.okRow(v.id, null)).map((v: any) => {
                         const g = grid[v.id] || { insurance: '', loan: '', driver_allowance: '' };
                         const sv = saved[v.id];
                         const cell = (k: 'insurance' | 'loan' | 'driver_allowance') => (
