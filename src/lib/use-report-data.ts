@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth';
 import { SubAccount, MCLArea } from '@/lib/portals';
 import { ReportData, ReportFilters, tripsAsTallies } from '@/lib/report-utils';
 import { spareInPeriod } from '@/lib/spareDates';
+import { companyCarIds, dropCompanyRows, isCompanyPlate } from '@/lib/companyCars';
 
 // Each sub-account reports from its OWN trips table (same tables the Trips page uses).
 // dateField is the column the report period is filtered on.
@@ -111,18 +112,20 @@ export function useReportData(filters: ReportFilters, isMaster: boolean, masterS
       tripQ, fuelQ, tallyQ, partsQ, contQ, vcQ, dcQ, vehQ, drvQ,
     ]);
 
-    const normalizedTrips = (trips.data || []).map(normalizeTrip);
+    // Company cars are left out of every report
+    const cc = companyCarIds(vehicles.data);
+    const normalizedTrips = dropCompanyRows((trips.data || []).map(normalizeTrip), cc);
     setData({
       trips: normalizedTrips,
-      fuel: fuel.data || [],
+      fuel: fuel.data || [], // company cars stay in FUEL
       // Net Tallage = Weight (T) from the Trips page (not the Tallies page)
       tallies: tripsAsTallies(normalizedTrips),
       // Only the spares that belong to the report period (see spareDate): a monthly report lists that month's spares only
-      spareParts: (parts.data || []).filter((p: any) => spareInPeriod(p, from, to)),
-      containers: containers.data || [],
-      vehicleCompliance: vc.data || [],
+      spareParts: dropCompanyRows(parts.data, cc).filter((p: any) => spareInPeriod(p, from, to)),
+      containers: dropCompanyRows(containers.data, cc),
+      vehicleCompliance: dropCompanyRows(vc.data, cc),
       driverCompliance: dc.data || [],
-      vehicles: vehicles.data || [],
+      vehicles: (vehicles.data || []).filter((v: any) => !isCompanyPlate(v.plate_number)),
       drivers: drivers.data || [],
     });
     setLoading(false);
