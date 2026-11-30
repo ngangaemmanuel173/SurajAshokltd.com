@@ -1,4 +1,5 @@
 import { spareInPeriod } from '@/lib/spareDates';
+import { companyCarIds, dropCompanyRows, isCompanyPlate } from '@/lib/companyCars';
 import { useTruckDriverFilter, TruckDriverBar, filterReportData, filterTyres } from '@/components/TruckDriverFilter';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { FileText, Download, Calendar, CheckCircle, ChevronRight, RotateCw } from 'lucide-react';
@@ -87,20 +88,23 @@ export function MasterReportsPage({ portalColor }: { portalColor: string }) {
         supabase.from('tyres_live').select('*').eq('sub_account', sa),
       ]);
 
+      // Company cars are left out of every report
+      const cc = companyCarIds(vehicles.data);
+      const subTrips = dropCompanyRows(trips.data, cc);
       results[sa] = {
-        trips: trips.data || [],
-        fuel: fuel.data || [],
+        trips: subTrips,
+        fuel: fuel.data || [], // company cars stay in FUEL
         // Net Tallage = Weight (T) from the Trips page (not the Tallies page)
-        tallies: tripsAsTallies(trips.data || []),
+        tallies: tripsAsTallies(subTrips),
         // Only the spares that belong to the report period (see spareDate)
-        spareParts: (parts.data || []).filter((p: any) => spareInPeriod(p, from, to)),
-        containers: containers.data || [],
-        vehicleCompliance: vc.data || [],
+        spareParts: dropCompanyRows(parts.data, cc).filter((p: any) => spareInPeriod(p, from, to)),
+        containers: dropCompanyRows(containers.data, cc),
+        vehicleCompliance: dropCompanyRows(vc.data, cc),
         driverCompliance: dc.data || [],
-        vehicles: vehicles.data || [],
+        vehicles: (vehicles.data || []).filter((v: any) => !isCompanyPlate(v.plate_number)),
         drivers: drivers.data || [],
       };
-      tyreResults[sa] = (tyres.data || []).map(normalizeTyre);
+      tyreResults[sa] = dropCompanyRows((tyres.data || []).map(normalizeTyre), cc);
     }
     setReportData(results);
     setTyresData(tyreResults);
