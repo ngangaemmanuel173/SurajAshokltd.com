@@ -1,179 +1,267 @@
-import { supabase } from '@/lib/supabase';
-import { companyCarIds, dropCompanyRows } from '@/lib/companyCars';
-import { dayTotals, parseSources, TRIP_NUMS, type McRate } from '@/lib/mclGrid';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Truck, Users, Wrench, Route, Fuel, DollarSign, Package,
+  TrendingUp, Calendar, ShieldCheck, ChevronRight, Building2,
+} from 'lucide-react';
+import { supabase, getSubAccountFilter } from '@/lib/supabase';
+import { useAuth } from '@/lib/auth';
+import { StatCard } from '@/components/StatCard';
+import { LoadingSpinner } from '@/components/Shared';
+import { ContainersDueSoonAlert } from '@/components/ContainersDueSoonAlert';
+import { MCLArea } from '@/lib/portals';
+import { useTruckDriverFilter, TruckDriverBar } from '@/components/TruckDriverFilter';
+import {
+  DASH_SUBS, DashSub, DashRaw, loadDashboardRaw, summarize, thisMonth, shiftMonth,
+} from '@/lib/dashboard-data';
 
-export const DASH_SUBS = ['mcl', 'tarmal', 'csl', 'pn_mashru'] as const;
-export type DashSub = (typeof DASH_SUBS)[number];
+const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`;
 
-export const TRIP_TABLE: Record<DashSub, string> = {
-  mcl: 'mcl_trips',
-  csl: 'csl_trips',
-  tarmal: 'tarmal_trips',
-  pn_mashru: 'pn_mashru_trips',
-};
-
-export interface DashRaw {
-  vehicles: { id: string }[];
-  drivers: { id: string }[];
-  containers: { id: string; vehicle_id: string | null }[];
-  trips: { vehicle_id: string | null; driver_id: string | null; count: number; tons: number }[];
-  revenue: { vehicle_id: string | null; driver_id: string | null; amount: number }[];
-  fuel: { vehicle_id: string | null; driver_id: string | null; amount: number }[];
-  mileage: { vehicle_id: string | null; driver_id: string | null; km: number }[];
-  maintenance: { vehicle_id: string | null; amount: number }[];
-  sparesInStore: { vehicle_id: string | null }[];
-  errors: string[];
-}
-
-export const monthOf = (d: unknown) => String(d ?? '').slice(0, 7);
-export const endOfMonth = (ym: string) => {
-  const [y, m] = ym.split('-').map(Number);
-  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-};
-export const thisMonth = () => new Date().toLocaleDateString('en-CA').slice(0, 7);
-export const shiftMonth = (ym: string, delta: number) => {
-  const [y, m] = ym.split('-').map(Number);
-  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-  return d.toISOString().slice(0, 7);
-};
-
-/** Reads every page of a query (Supabase returns at most 1000 rows per request). */
-async function pagedAll(make: () => any): Promise<{ data: any[]; error?: string }> {
-  const out: any[] = [];
-  for (let from = 0; ; from += 1000) {
-    const r = await make().range(from, from + 999);
-    if (r.error) return { data: out, error: r.error.message };
-    out.push(...(r.data || []));
-    if (!r.data || r.data.length < 1000) break;
+type Period = 'this_month' | 'last_month' | 'last_3' | 'this_year' | 'all';
+const PERIODS: { id: Period; label: string }[] = [
+  { id: 'this_month', label: 'This month' },
+  { id: 'last_month', label: 'Last month' },
+  { id: 'last_3', label: 'Last 3 months' },
+  { id: 'this_year', label: 'This year' },
+  { id: 'all', label: 'All time' },
+];
+function periodRange(p: Period): { from: string; to: string } {
+  const now = thisMonth();
+  switch (p) {
+    case 'last_month': { const m = shiftMonth(now, -1); return { from: m, to: m }; }
+    case 'last_3': return { from: shiftMonth(now, -2), to: now };
+    case 'this_year': return { from: `${now.slice(0, 4)}-01`, to: now };
+    case 'all': return { from: '2000-01', to: now };
+    default: return { from: now, to: now };
   }
-  return { data: out };
 }
 
-const num = (v: unknown) => Number(v) || 0;
+const WATCH_TABLES = [
+  'mcl_trips', 'csl_trips', 'tarmal_trips', 'pn_mashru_trips',
+  'sub_account_fuel', 'driver_mileage', 'truck_revenue',
+  'spare_parts_v2', 'tyre_records', 'vehicles', 'drivers',
+];
 
-export async function loadDashboardRaw(
-  sa: DashSub,
-  fromMonth: string,
-  toMonth: string,
-  mclArea?: string | null,
-): Promise<DashRaw> {
-  const start = `${fromMonth}-01`;
-  const end = endOfMonth(toMonth);
-  const inRange = (d: unknown) => {
-    const s = String(d ?? '').slice(0, 10);
-    return !!s && s >= start && s <= end;
-  };
-  const errors: string[] = [];
-  const note = (what: string, e?: string) => { if (e) errors.push(`${what}: ${e}`); };
+export function Dashboard({
+  subAccount: subAccountProp,
+  mclArea,
+  onViewAllContainers,
+  onViewCompliance,
+}: {
+  subAccount?: string;
+  mclArea?: MCLArea | null;
+  onViewAllContainers?: () => void;
+  onViewCompliance?: () => void;
+}) {
+  const { profile } = useAuth();
 
-  const tripTable = TRIP_TABLE[sa];
-  const [veh, drv, cont, tripsRes, ratesRes, manualRev, fuelRes, mileRes, sparesRes, tyresRes, allVeh] = await Promise.all([
-    supabase.from('vehicles').select('id').eq('sub_account', sa).eq('status', 'active'),
-    supabase.from('drivers').select('id').eq('sub_account', sa).eq('status', 'active'),
-    supabase.from('sub_account_containers').select('id, vehicle_id').eq('sub_account', sa).eq('status', 'active'),
-    pagedAll(() => {
-      let q: any = supabase.from(tripTable).select('*');
-      if (sa === 'mcl' && mclArea) q = q.eq('mcl_area_id', mclArea);
-      return q.order('id');
-    }),
-    sa === 'mcl' ? supabase.from('mcl_rates').select('*').eq('sub_account', 'mcl') : Promise.resolve({ data: [] as any[], error: null }),
-    supabase.from('truck_revenue').select('vehicle_id, period, amount').eq('sub_account', sa).gte('period', start).lte('period', end),
-    pagedAll(() => supabase.from('sub_account_fuel').select('vehicle_id, driver_id, total_cost').eq('sub_account', sa).gte('refuel_date', start).lte('refuel_date', end).order('id')),
-    pagedAll(() => supabase.from('driver_mileage').select('vehicle_id, driver_id, km_covered').eq('sub_account', sa).gte('entry_date', start).lte('entry_date', end).order('id')),
-    pagedAll(() => supabase.from('spare_parts_v2').select('id, unit_cost, status, current_truck_id, installed_date, purchase_date, created_at').eq('sub_account', sa).order('id')),
-    pagedAll(() => supabase.from('tyre_costs_v').select('id, unit_cost, current_truck_id, fitted_date').eq('sub_account', sa).gte('fitted_date', start).lte('fitted_date', end).order('id')),
-    supabase.from('vehicles').select('id, plate_number').eq('sub_account', sa),
-  ]);
-  // Company cars are left out of revenue / trips / maintenance / mileage; their FUEL still counts
-  const cc = companyCarIds((allVeh as any).data);
+  const pathSegments = window.location.pathname.split('/').filter(Boolean);
+  let currentSubAccount = subAccountProp;
+  if (!currentSubAccount && pathSegments.length >= 2 && pathSegments[0] === 'admin') {
+    const potential = pathSegments[1];
+    currentSubAccount = (DASH_SUBS as readonly string[]).includes(potential) ? potential : 'master';
+  }
+  if (!currentSubAccount) currentSubAccount = profile?.sub_account ?? getSubAccountFilter() ?? 'master';
+  const isMasterView = currentSubAccount === 'master' || currentSubAccount === 'all';
 
-  note('vehicles', (veh as any).error?.message);
-  note('drivers', (drv as any).error?.message);
-  note('trips', tripsRes.error);
-  note('rates', (ratesRes as any).error?.message);
-  note('revenue', (manualRev as any).error?.message);
-  note('fuel', fuelRes.error);
-  note('mileage', mileRes.error);
-  note('spares', sparesRes.error);
-  note('tyres', tyresRes.error);
+  const f = useTruckDriverFilter(String(currentSubAccount));
+  const [period, setPeriod] = useState<Period>('this_month');
+  const [loading, setLoading] = useState(true);
+  const [raws, setRaws] = useState<Partial<Record<DashSub, DashRaw>>>({});
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [tick, setTick] = useState(0);
+  const reqId = useRef(0);
 
-  const rates: McRate[] = ((ratesRes as any).data || []).map((r: any) => ({ ...r, rate_per_ton: num(r.rate_per_ton), fuel_litres: num(r.fuel_litres) }));
-  const trips: DashRaw['trips'] = [];
-  const revenue: DashRaw['revenue'] = [];
-  const autoKeys = new Set<string>();
+  const [allAlerts, setAllAlerts] = useState<{ id: string; label: string; type: string; days: number | null; isVehicle: boolean; vehicleId: string | null; driverId: string | null }[]>([]);
 
-  for (const t of dropCompanyRows(tripsRes.data, cc)) {
-    const date = t.trip_date || t.date_loaded || t.date_delivered;
-    if (!inRange(date)) continue;
-    if (sa === 'mcl') {
-      const weights: Record<number, number> = {};
-      TRIP_NUMS.forEach(n => { weights[n] = num(t[`trip_${n}`]); });
-      const tot = dayTotals({ weights, sources: parseSources(t.notes) }, String(date).slice(0, 10), rates);
-      if (!tot.trips) continue;
-      trips.push({ vehicle_id: t.vehicle_id, driver_id: t.driver_id ?? null, count: tot.trips, tons: tot.tons });
-      revenue.push({ vehicle_id: t.vehicle_id, driver_id: t.driver_id ?? null, amount: tot.revenue });
-      autoKeys.add(`${t.vehicle_id}|${monthOf(date)}`);
-    } else {
-      trips.push({ vehicle_id: t.vehicle_id, driver_id: t.driver_id ?? null, count: 1, tons: num(t.net_tallage) });
-      if (sa === 'pn_mashru' && t.trip_amount != null && num(t.trip_amount) > 0) {
-        revenue.push({ vehicle_id: t.vehicle_id, driver_id: t.driver_id ?? null, amount: num(t.trip_amount) });
-        autoKeys.add(`${t.vehicle_id}|${monthOf(date)}`);
+  useEffect(() => {
+    const id = ++reqId.current;
+    (async () => {
+      const { from, to } = periodRange(period);
+      const subs: DashSub[] = isMasterView ? [...DASH_SUBS] : [currentSubAccount as DashSub];
+      const results = await Promise.all(subs.map(sa => loadDashboardRaw(sa, from, to, sa === 'mcl' ? mclArea : null)));
+      if (id !== reqId.current) return;
+      const next: Partial<Record<DashSub, DashRaw>> = {};
+      subs.forEach((sa, i) => { next[sa] = results[i]; });
+      setRaws(next);
+      setUpdatedAt(new Date());
+      setLoading(false);
+      results.forEach((r, i) => r.errors.forEach(e => console.warn(`[dashboard:${subs[i]}] ${e}`)));
+
+      if (!isMasterView) {
+        const [vcRes, dcRes] = await Promise.all([
+          supabase.from('vehicle_compliance_items').select('id, vehicle_id, compliance_type, expiry_date, vehicle:vehicles(plate_number)').eq('sub_account', currentSubAccount).order('expiry_date', { ascending: true, nullsFirst: false }),
+          supabase.from('driver_compliance_items').select('id, driver_id, compliance_type, expiry_date, driver:drivers(name)').eq('sub_account', currentSubAccount).order('expiry_date', { ascending: true, nullsFirst: false }),
+        ]);
+        if (id !== reqId.current) return;
+        const now = Date.now();
+        const vAlerts = ((vcRes.data as any[]) || []).map((i: any) => ({
+          id: i.id, label: i.vehicle?.plate_number || 'Unknown', type: i.compliance_type,
+          days: i.expiry_date ? Math.ceil((new Date(i.expiry_date).getTime() - now) / 86400000) : null, isVehicle: true,
+          vehicleId: i.vehicle_id || null, driverId: null as string | null,
+        }));
+        const dAlerts = ((dcRes.data as any[]) || []).map((i: any) => ({
+          id: i.id, label: i.driver?.name || 'Unknown', type: i.compliance_type,
+          days: i.expiry_date ? Math.ceil((new Date(i.expiry_date).getTime() - now) / 86400000) : null, isVehicle: false,
+          vehicleId: null as string | null, driverId: i.driver_id || null,
+        }));
+        setAllAlerts([...vAlerts, ...dAlerts].filter(a => a.days != null && a.days <= 30).sort((a, b) => (a.days! - b.days!)));
       }
+    })();
+  }, [currentSubAccount, isMasterView, mclArea, period, tick]);
+
+  const bump = useCallback(() => setTick(t => t + 1), []);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => { if (timer) clearTimeout(timer); timer = setTimeout(bump, 800); };
+    let channel: any = null;
+    try {
+      channel = supabase.channel(`dashboard-${String(currentSubAccount)}-${Date.now()}`);
+      WATCH_TABLES.forEach(table => channel.on('postgres_changes', { event: '*', schema: 'public', table }, soon));
+      channel.subscribe();
+    } catch (e) {
+      console.warn('[dashboard] realtime unavailable, using 30 s refresh only', e);
     }
+    const poll = setInterval(soon, 30000);
+    const onVisible = () => { if (document.visibilityState === 'visible') soon(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      if (timer) clearTimeout(timer);
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
+      if (channel) { try { supabase.removeChannel(channel); } catch { /* ignore */ } }
+    };
+  }, [currentSubAccount, bump]);
+
+  if (loading) return <LoadingSpinner message="Loading dashboard..." />;
+
+  const periodBar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        value={period}
+        onChange={e => { setPeriod(e.target.value as Period); setLoading(true); }}
+        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-500 min-w-[10rem]"
+        aria-label="Period"
+      >
+        {PERIODS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+      </select>
+      <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+        <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+        Live{updatedAt ? ` · updated ${updatedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}
+      </span>
+    </div>
+  );
+
+  /* ============================ MASTER VIEW ============================ */
+  if (isMasterView) {
+    const per = DASH_SUBS.map(sa => ({ sa, t: raws[sa] ? summarize(raws[sa]!, f.okRow) : null }));
+    const all = per.reduce((a, { t }) => {
+      if (!t) return a;
+      (Object.keys(t) as (keyof typeof t)[]).forEach(k => { a[k] = (a[k] || 0) + t[k]; });
+      return a;
+    }, {} as Record<string, number>);
+
+    return (
+      <div className="space-y-6 animate-fade-in">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-700 text-white shadow-sm"><TrendingUp className="h-6 w-6" /></div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">Master Fleet Summary</h1>
+            <p className="text-sm text-slate-500">Overview across all registered sub-account portals</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3"><TruckDriverBar f={f} />{periodBar}</div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <StatCard label="Total Group Revenue" value={kes(all.revenue || 0)} icon={<DollarSign className="h-6 w-6" />} color="emerald" />
+          <StatCard label="Total Distance Covered" value={`${Math.round(all.distance || 0).toLocaleString()} km`} icon={<Route className="h-6 w-6" />} color="blue" />
+          <StatCard label="Total Fuel Spend" value={kes(all.fuel || 0)} icon={<Fuel className="h-6 w-6" />} color="amber" />
+          <StatCard label="Total Maintenance" value={kes(all.maintenance || 0)} icon={<Wrench className="h-6 w-6" />} color="rose" />
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <StatCard label="Total Active Fleet" value={`${all.vehicles || 0} Trucks`} icon={<Truck className="h-6 w-6" />} color="blue" />
+          <StatCard label="Total Active Drivers" value={String(all.drivers || 0)} icon={<Users className="h-6 w-6" />} color="emerald" />
+          <StatCard label="Trips This Period" value={String(all.trips || 0)} icon={<Calendar className="h-6 w-6" />} color="amber" />
+          <StatCard label="Spares In Store" value={String(all.sparesInStore || 0)} icon={<Package className="h-6 w-6" />} color="slate" />
+        </div>
+
+        <h2 className="text-base font-bold text-slate-800 pt-2">Sub-Account Breakdowns</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {per.map(({ sa, t }) => t && (
+            <div key={sa} className="card p-5 border border-slate-200 space-y-4 hover:shadow-md transition-shadow">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2"><Building2 className="h-5 w-5 text-red-700" /><h3 className="font-bold text-lg text-slate-900">{sa.toUpperCase()} Portal</h3></div>
+                <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-slate-100 text-slate-700">{t.trips} Trips</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Revenue</p><p className="text-sm font-bold text-emerald-600">{kes(t.revenue)}</p></div>
+                <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Fuel Cost</p><p className="text-sm font-bold text-amber-600">{kes(t.fuel)}</p></div>
+                <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Maintenance</p><p className="text-sm font-bold text-rose-600">{kes(t.maintenance)}</p></div>
+                <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Distance</p><p className="text-sm font-bold text-blue-600">{Math.round(t.distance).toLocaleString()} km</p></div>
+                <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Active Trucks</p><p className="text-sm font-bold text-slate-800">{t.vehicles}</p></div>
+                <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Active Drivers</p><p className="text-sm font-bold text-slate-800">{t.drivers}</p></div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   }
 
-  for (const r of dropCompanyRows((manualRev as any).data, cc) as any[]) {
-    if (autoKeys.has(`${r.vehicle_id}|${monthOf(r.period)}`)) continue;
-    revenue.push({ vehicle_id: r.vehicle_id, driver_id: null, amount: num(r.amount) });
-  }
+  /* ======================= SINGLE SUB-ACCOUNT VIEW ======================= */
+  const raw = raws[currentSubAccount as DashSub];
+  const t = raw ? summarize(raw, f.okRow) : null;
+  const complianceAlerts = allAlerts.filter(a => f.okRow(a.vehicleId, a.driverId)).slice(0, 5);
 
-  const maintenance: DashRaw['maintenance'] = [];
-  for (const p of dropCompanyRows(sparesRes.data, cc)) {
-    const undatedStore = p.status === 'in_store' && !p.purchase_date;
-    const date = p.purchase_date || p.installed_date || (p.created_at ? String(p.created_at).slice(0, 10) : null);
-    if (undatedStore || inRange(date)) maintenance.push({ vehicle_id: p.current_truck_id || null, amount: num(p.unit_cost) });
-  }
-  for (const t of dropCompanyRows(tyresRes.data, cc)) maintenance.push({ vehicle_id: t.current_truck_id || null, amount: num(t.unit_cost) });
+  return (
+    <div className="space-y-6 animate-fade-in">
+      <div className="flex items-center gap-3">
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm"><TrendingUp className="h-6 w-6" /></div>
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-950 uppercase">{currentSubAccount} Portal Dashboard</h1>
+          <p className="text-sm text-slate-500">Overview of transport operations for {currentSubAccount.toUpperCase()}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3"><TruckDriverBar f={f} />{periodBar}</div>
 
-  return {
-    vehicles: ((veh as any).data || []).filter((v: any) => !cc.has(String(v.id))),
-    drivers: (drv as any).data || [],
-    containers: dropCompanyRows((cont as any).data, cc),
-    trips,
-    revenue,
-    fuel: fuelRes.data.map(r => ({ vehicle_id: r.vehicle_id, driver_id: r.driver_id ?? null, amount: num(r.total_cost) })),
-    mileage: dropCompanyRows(mileRes.data, cc).map(r => ({ vehicle_id: r.vehicle_id, driver_id: r.driver_id ?? null, km: num(r.km_covered) })),
-    maintenance,
-    sparesInStore: sparesRes.data.filter(p => p.status === 'in_store').map(p => ({ vehicle_id: p.current_truck_id || null })),
-    errors,
-  };
-}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Total Revenue" value={kes(t?.revenue || 0)} icon={<DollarSign className="h-6 w-6" />} color="emerald" />
+        <StatCard label="Total Distance" value={`${Math.round(t?.distance || 0).toLocaleString()} km`} icon={<Route className="h-6 w-6" />} color="blue" />
+        <StatCard label="Fuel Costs" value={kes(t?.fuel || 0)} icon={<Fuel className="h-6 w-6" />} color="amber" />
+        <StatCard label="Maintenance Costs" value={kes(t?.maintenance || 0)} icon={<Wrench className="h-6 w-6" />} color="rose" />
+      </div>
 
-export interface DashTotals {
-  revenue: number;
-  distance: number;
-  fuel: number;
-  maintenance: number;
-  trips: number;
-  tons: number;
-  vehicles: number;
-  drivers: number;
-  containers: number;
-  sparesInStore: number;
-}
+      {onViewAllContainers && (
+        <ContainersDueSoonAlert mclArea={mclArea ?? null} portalColor="#2563EB" onViewAll={onViewAllContainers} />
+      )}
 
-export function summarize(raw: DashRaw, ok: (vehicleId?: string | null, driverId?: string | null) => boolean): DashTotals {
-  const sum = <T,>(rows: T[], pick: (r: T) => number, pass: (r: T) => boolean) => rows.filter(pass).reduce((a, r) => a + pick(r), 0);
-  return {
-    revenue: sum(raw.revenue, r => r.amount, r => ok(r.vehicle_id, r.driver_id)),
-    distance: sum(raw.mileage, r => r.km, r => ok(r.vehicle_id, r.driver_id)),
-    fuel: sum(raw.fuel, r => r.amount, r => ok(r.vehicle_id, r.driver_id)),
-    maintenance: sum(raw.maintenance, r => r.amount, r => ok(r.vehicle_id, null)),
-    trips: sum(raw.trips, r => r.count, r => ok(r.vehicle_id, r.driver_id)),
-    tons: sum(raw.trips, r => r.tons, r => ok(r.vehicle_id, r.driver_id)),
-    vehicles: raw.vehicles.filter(v => ok(v.id, null)).length,
-    drivers: raw.drivers.filter(d => ok(null, d.id)).length,
-    containers: raw.containers.filter(c => ok(c.vehicle_id, null)).length,
-    sparesInStore: raw.sparesInStore.filter(s => ok(s.vehicle_id, null)).length,
-  };
+      {complianceAlerts.length > 0 && (
+        <div className="card p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-amber-500" /><h3 className="text-base font-semibold text-slate-900">Compliance Alerts</h3></div>
+            {onViewCompliance && (
+              <button onClick={onViewCompliance} className="flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700">View all <ChevronRight className="h-3.5 w-3.5" /></button>
+            )}
+          </div>
+          <div className="space-y-2">
+            {complianceAlerts.map(a => (
+              <div key={a.id} className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+                <div className="flex items-center gap-3">
+                  {a.isVehicle ? <Truck className="h-4 w-4 text-slate-500" /> : <Users className="h-4 w-4 text-slate-500" />}
+                  <div><p className="text-sm font-medium text-slate-800">{a.label}</p><p className="text-xs text-slate-500 capitalize">{a.type.replace(/_/g, ' ')}</p></div>
+                </div>
+                <span className="text-xs font-semibold text-amber-700">{a.days} days</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Active Vehicles" value={String(t?.vehicles || 0)} icon={<Truck className="h-6 w-6" />} color="blue" />
+        <StatCard label="Active Drivers" value={String(t?.drivers || 0)} icon={<Users className="h-6 w-6" />} color="emerald" />
+        <StatCard label="Trips This Period" value={String(t?.trips || 0)} icon={<Calendar className="h-6 w-6" />} color="amber" />
+        <StatCard label="Spares In Store" value={String(t?.sparesInStore || 0)} icon={<Package className="h-6 w-6" />} color="slate" />
+      </div>
+    </div>
+  );
 }
