@@ -69,6 +69,27 @@ export function markWeeklyReviewed(subAccount: string): void {
   localStorage.setItem(getWeekKey(subAccount), 'true');
 }
 
+
+const TRIP_WEIGHT_NUMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+
+/** Weight (T) of one trip row: same rule as the Trips page (sum of trip_1..13 in KG / 1000, else net_tallage). */
+export function tripTons(t: any): number {
+  const kg = TRIP_WEIGHT_NUMS.reduce((a, n) => a + (Number(t?.[`trip_${n}`]) || 0), 0);
+  return kg > 0 ? kg / 1000 : Number(t?.net_tallage) || 0;
+}
+
+/**
+ * Net Tallage in the reports now comes from the Trips page weights, NOT the Tallies page.
+ * Turns trip rows into the tally-shaped rows the report code already sums.
+ */
+export function tripsAsTallies(trips: any[]): any[] {
+  return (trips || []).map((t: any) => ({
+    ...t,
+    net_tallage: tripTons(t),
+    tally_date: t.trip_date ?? t.date_loaded ?? (t.created_at ? String(t.created_at).slice(0, 10) : null),
+  }));
+}
+
 export interface ReportFilters {
   fromDate: string;
   toDate: string;
