@@ -3,7 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { getSubAccountFilter } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { SubAccount, MCLArea } from '@/lib/portals';
-import { ReportData, ReportFilters } from '@/lib/report-utils';
+import { ReportData, ReportFilters, tripsAsTallies } from '@/lib/report-utils';
 import { spareInPeriod } from '@/lib/spareDates';
 
 // Each sub-account reports from its OWN trips table (same tables the Trips page uses).
@@ -107,14 +107,16 @@ export function useReportData(filters: ReportFilters, isMaster: boolean, masterS
       tallyQ = tallyQ.eq('mcl_area_id', filters.mclArea);
     }
 
-    const [trips, fuel, tallies, parts, containers, vc, dc, vehicles, drivers] = await Promise.all([
+    const [trips, fuel, , parts, containers, vc, dc, vehicles, drivers] = await Promise.all([
       tripQ, fuelQ, tallyQ, partsQ, contQ, vcQ, dcQ, vehQ, drvQ,
     ]);
 
+    const normalizedTrips = (trips.data || []).map(normalizeTrip);
     setData({
-      trips: (trips.data || []).map(normalizeTrip),
+      trips: normalizedTrips,
       fuel: fuel.data || [],
-      tallies: tallies.data || [],
+      // Net Tallage = Weight (T) from the Trips page (not the Tallies page)
+      tallies: tripsAsTallies(normalizedTrips),
       // Only the spares that belong to the report period (see spareDate): a monthly report lists that month's spares only
       spareParts: (parts.data || []).filter((p: any) => spareInPeriod(p, from, to)),
       containers: containers.data || [],
