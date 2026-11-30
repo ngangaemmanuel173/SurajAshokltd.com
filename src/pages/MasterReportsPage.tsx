@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import {
   getLastWeekRange, getCurrentWeekRange, isSaturday, fmtDate, toISODate,
   isWeeklyReviewed, markWeeklyReviewed, ReportData, ReportFilters, normalizeTyre,
+  tripsAsTallies,
 } from '@/lib/report-utils';
 import { generateReportPDF, generateCombinedReportPDF } from '@/lib/report-pdf';
 import { Modal } from '@/components/Modal';
@@ -73,7 +74,7 @@ export function MasterReportsPage({ portalColor }: { portalColor: string }) {
       const tripsTable = getTripsTable(sa);
       const dateField = sa === 'tarmal' ? 'created_at' : 'trip_date';
 
-      const [trips, fuel, tallies, parts, containers, vc, dc, vehicles, drivers, tyres] = await Promise.all([
+      const [trips, fuel, , parts, containers, vc, dc, vehicles, drivers, tyres] = await Promise.all([
         supabase.from(tripsTable).select('*, vehicle:vehicles(plate_number, make, model), driver:drivers(name)').gte(dateField, from).lte(dateField, to).order(dateField, { ascending: false }),
         supabase.from('sub_account_fuel').select('*, vehicle:vehicles(plate_number), driver:drivers(name)').gte('refuel_date', from).lte('refuel_date', to).eq('sub_account', sa).order('refuel_date', { ascending: false }),
         supabase.from('sub_account_tallies').select('*, vehicle:vehicles(plate_number)').gte('tally_date', from).lte('tally_date', to).eq('sub_account', sa).order('tally_date', { ascending: false }),
@@ -89,7 +90,8 @@ export function MasterReportsPage({ portalColor }: { portalColor: string }) {
       results[sa] = {
         trips: trips.data || [],
         fuel: fuel.data || [],
-        tallies: tallies.data || [],
+        // Net Tallage = Weight (T) from the Trips page (not the Tallies page)
+        tallies: tripsAsTallies(trips.data || []),
         // Only the spares that belong to the report period (see spareDate)
         spareParts: (parts.data || []).filter((p: any) => spareInPeriod(p, from, to)),
         containers: containers.data || [],
