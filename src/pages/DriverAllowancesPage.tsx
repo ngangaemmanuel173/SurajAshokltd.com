@@ -74,6 +74,8 @@ const kesFull = (n: number) => `KES ${Number(n || 0).toLocaleString('en-KE', { m
 const AUTO = 'Auto: from rate';
 /** notes marker: an automatic allowance the user removed; kept at KES 0 so it is not created again */
 const SKIPPED = 'Removed';
+/** notes marker: a day total imported from the weekly sheets; a week that has these gets no new automatic allowances */
+const SHEET = 'Imported: weekly sheet total';
 const norm = (v: any) => String(v ?? '').trim().toLowerCase();
 /** Places that are really the same spot under two names: "TEZZO MINES" is just "TEZZO". */
 const PLACE_ALIASES: Record<string, string> = { 'tezzo mines': 'tezzo' };
@@ -117,11 +119,15 @@ async function syncAllowances(o: {
   const dates = eligible.map(t => String(t.trip_date)).sort();
   const { data: manual, error: manErr } = await supabase.from('driver_allowances').select('driver_id, allowance_date, notes')
     .eq('sub_account', o.subAccount).is('trip_id', null)
-    .gte('allowance_date', dates[0]).lte('allowance_date', dates[dates.length - 1]);
+    .gte('allowance_date', weekStartOf(dates[0])).lte('allowance_date', addDays(weekStartOf(dates[dates.length - 1]), 6));
   if (manErr) throw manErr;
   const covered = new Set<string>((manual || [])
     .filter((m: any) => !String(m.notes || '').startsWith('Returned empty container'))
     .map((m: any) => `${m.driver_id}|${String(m.allowance_date).slice(0, 10)}`));
+  // Weeks imported from the sheets are complete: a day left blank on the sheet means no allowance.
+  const sheetWeeks = new Set<string>((manual || [])
+    .filter((m: any) => m.notes === SHEET)
+    .map((m: any) => weekStartOf(String(m.allowance_date).slice(0, 10))));
   const label = (t: any) => `${t.trip_date} · ${o.plate[t.vehicle_id] || '—'} · ${t.departure_point || '?'} → ${t.arrival_point || t.destination || '?'}`;
   const toCreate: any[] = [], toUpdate: { id: string; amount: number }[] = [];
   let unpriced = 0;
@@ -142,6 +148,7 @@ async function syncAllowances(o: {
     const amt = amountForTrip(t, o.rates, seqOf.get(t.id) || 1);
     const e = byTrip.get(t.id);
     if (!e && covered.has(`${t.driver_id}|${t.trip_date}`)) continue; // already has an allowance for this day
+    if (!e && sheetWeeks.has(weekStartOf(t.trip_date))) continue; // the sheet is the record for this week
     if (!e) {
       if (amt > 0) toCreate.push({
         sub_account: o.subAccount, allowance_date: t.trip_date, driver_id: t.driver_id, vehicle_id: t.vehicle_id || null,
