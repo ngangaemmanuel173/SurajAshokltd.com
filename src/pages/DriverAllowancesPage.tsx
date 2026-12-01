@@ -104,17 +104,28 @@ function amountForTrip(t: any, rates: any[], seq = 1): number {
 
 /** Creates the missing allowances for these trips (and, with recalc, re-prices the automatic ones). */
 async function syncAllowances(o: {
-  subAccount: string; who: string; trips: any[]; rates: any[]; plate: Record<string, string>; recalc: boolean;
-}): Promise<{ created: number; updated: number; unpriced: number }> {
+  subAccount: string; who: string; trips: any[]; rates: any[]; plate: Record<string, string>; recalc: boolean; driverName?: Record<string, string>;
+}): Promise<{ created: number; updated: number; unpriced: number; unpricedList: string[] }> {
   const eligible = o.trips.filter(t => t.driver_id && t.status !== 'cancelled' && t.trip_date);
-  if (eligible.length === 0) return { created: 0, updated: 0, unpriced: 0 };
+  if (eligible.length === 0) return { created: 0, updated: 0, unpriced: 0, unpricedList: [] };
   const { data: ex, error } = await supabase.from('driver_allowances').select('id, trip_id, amount, notes')
     .eq('sub_account', o.subAccount).in('trip_id', eligible.map(t => t.id));
   if (error) throw error;
   const byTrip = new Map<string, any>((ex || []).map((e: any) => [e.trip_id, e]));
+  // Allowances that were typed in or bulk-imported (not linked to a trip) already cover that driver on that date,
+  // so the automatic calculation must not add a second one for the same driver + date.
+  const dates = eligible.map(t => String(t.trip_date)).sort();
+  const { data: manual, error: manErr } = await supabase.from('driver_allowances').select('driver_id, allowance_date, notes')
+    .eq('sub_account', o.subAccount).is('trip_id', null)
+    .gte('allowance_date', dates[0]).lte('allowance_date', dates[dates.length - 1]);
+  if (manErr) throw manErr;
+  const covered = new Set<string>((manual || [])
+    .filter((m: any) => !String(m.notes || '').startsWith('Returned empty container'))
+    .map((m: any) => `${m.driver_id}|${String(m.allowance_date).slice(0, 10)}`));
   const label = (t: any) => `${t.trip_date} · ${o.plate[t.vehicle_id] || '—'} · ${t.departure_point || '?'} → ${t.arrival_point || t.destination || '?'}`;
   const toCreate: any[] = [], toUpdate: { id: string; amount: number }[] = [];
   let unpriced = 0;
+  const unpricedList: string[] = [];
   // Which trip of the day each one is for its driver (1st, 2nd, 3rd ...), in the order the trips were entered
   const seqOf = new Map<string, number>();
   const perDay = new Map<string, any[]>();
@@ -130,12 +141,16 @@ async function syncAllowances(o: {
   for (const t of eligible) {
     const amt = amountForTrip(t, o.rates, seqOf.get(t.id) || 1);
     const e = byTrip.get(t.id);
+    if (!e && covered.has(`${t.driver_id}|${t.trip_date}`)) continue; // already has an allowance for this day
     if (!e) {
       if (amt > 0) toCreate.push({
         sub_account: o.subAccount, allowance_date: t.trip_date, driver_id: t.driver_id, vehicle_id: t.vehicle_id || null,
         trip_id: t.id, trip_ref: label(t), amount: amt, notes: AUTO, entered_by: o.who,
       });
-      else unpriced++;
+      else {
+        unpriced++;
+        unpricedList.push(`${fmtDate(t.trip_date)} · ${o.driverName?.[t.driver_id] || 'Unknown driver'} · ${o.plate[t.vehicle_id] || '—'} · ${t.product || t.item || 'No product'} · ${t.departure_point || '?'} → ${t.arrival_point || t.destination || '?'}`);
+      }
     } else if (o.recalc && e.notes === AUTO && amt > 0 && Number(e.amount) !== amt) {
       toUpdate.push({ id: e.id, amount: amt });
     }
@@ -149,7 +164,7 @@ async function syncAllowances(o: {
     const bad = res.find(r => r.error);
     if (bad?.error) throw bad.error;
   }
-  return { created: toCreate.length, updated: toUpdate.length, unpriced };
+  return { created: toCreate.length, updated: toUpdate.length, unpriced, unpricedList };
 }
 
 const emptyForm = (date: string, driver = '') => ({
@@ -202,6 +217,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
   const [rates, setRates] = useState<any[]>([]);
   const [ratesError, setRatesError] = useState('');
   const [unpriced, setUnpriced] = useState(0);
+  const [unpricedList, setUnpricedList] = useState<string[]>([]);
   const [ratesOpen, setRatesOpen] = useState(false);
   const [defaultDraft, setDefaultDraft] = useState('');
   const [routeDraft, setRouteDraft] = useState<{ key: string; id?: string; product: string; from_place: string; to_place: string; amount: string; third: string }[]>([]);
@@ -247,8 +263,9 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
       syncing.current = true;
       try {
         const plate = Object.fromEntries((v.data || []).map((x: any) => [x.id, x.plate_number]));
-        const res = await syncAllowances({ subAccount, who, trips: tripRows, rates: rateRows, plate, recalc: false });
-        setUnpriced(res.unpriced);
+        const driverName = Object.fromEntries((d.data || []).map((x: any) => [x.id, x.name]));
+        const res = await syncAllowances({ subAccount, who, trips: tripRows, rates: rateRows, plate, recalc: false, driverName });
+        setUnpriced(res.unpriced); setUnpricedList(res.unpricedList);
         if (res.created > 0) {
           const re = await supabase.from('driver_allowances').select('*').eq('sub_account', subAccount)
             .gte('allowance_date', weekStart).lte('allowance_date', weekEnd).order('allowance_date', { ascending: true });
@@ -396,8 +413,8 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     if (syncing.current) return;
     syncing.current = true; setGenerating(true);
     try {
-      const res = await syncAllowances({ subAccount, who, trips, rates: rateRows, plate: vName, recalc: true });
-      setUnpriced(res.unpriced);
+      const res = await syncAllowances({ subAccount, who, trips, rates: rateRows, plate: vName, recalc: true, driverName: dName });
+      setUnpriced(res.unpriced); setUnpricedList(res.unpricedList);
       toast(res.created || res.updated
         ? `${res.created} created, ${res.updated} updated from the rates`
         : 'Everything is already up to date');
@@ -546,7 +563,12 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
         </div>
       ) : unpriced > 0 ? (
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          <span className="flex-1">{unpriced} trip{unpriced === 1 ? '' : 's'} this week {unpriced === 1 ? 'has' : 'have'} no matching allowance rate. {byProduct ? 'Add a rate for that product, or a default amount.' : 'Add a rate for that route.'}</span>
+          <div className="flex-1">
+            <p>{unpriced} trip{unpriced === 1 ? '' : 's'} this week {unpriced === 1 ? 'has' : 'have'} no matching allowance rate. {byProduct ? 'Add a rate for that product, or a default amount.' : 'Add a rate for that route.'}</p>
+            <ul className="mt-2 max-h-40 list-disc space-y-0.5 overflow-y-auto pl-5 text-xs font-semibold">
+              {unpricedList.map((l, i) => <li key={i}>{l}</li>)}
+            </ul>
+          </div>
           <button onClick={openRates} className="rounded-lg px-4 py-2 text-sm font-semibold text-white" style={{ background: portalColor }}>Edit rates</button>
         </div>
       ) : null}
