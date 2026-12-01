@@ -75,6 +75,9 @@ const AUTO = 'Auto: from rate';
 /** notes marker: an automatic allowance the user removed; kept at KES 0 so it is not created again */
 const SKIPPED = 'Removed';
 const norm = (v: any) => String(v ?? '').trim().toLowerCase();
+/** Places that are really the same spot under two names: "TEZZO MINES" is just "TEZZO". */
+const PLACE_ALIASES: Record<string, string> = { 'tezzo mines': 'tezzo' };
+const placeNorm = (v: any) => { const k = norm(v); return PLACE_ALIASES[k] || k; };
 
 /**
  * Allowance for one trip from the saved rates (by product and/or route): the most specific matching rate wins
@@ -83,10 +86,10 @@ const norm = (v: any) => String(v ?? '').trim().toLowerCase();
 function amountForTrip(t: any, rates: any[], seq = 1): number {
   let best = -1, amt = 0, third = 0;
   for (const r of rates) {
-    const pr = norm(r.product), f = norm(r.from_place), to = norm(r.to_place);
+    const pr = norm(r.product), f = placeNorm(r.from_place), to = placeNorm(r.to_place);
     if (pr && pr !== norm(t.product || t.item)) continue;
-    if (f && f !== norm(t.departure_point)) continue;
-    if (to && to !== norm(t.arrival_point || t.destination)) continue;
+    if (f && f !== placeNorm(t.departure_point)) continue;
+    if (to && to !== placeNorm(t.arrival_point || t.destination)) continue;
     const score = (pr ? 4 : 0) + (f ? 1 : 0) + (to ? 1 : 0); // a product rate beats a route-only rate
     if (score > best) { best = score; amt = Number(r.amount) || 0; third = Number(r.third_trip_amount) || 0; }
   }
@@ -420,7 +423,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
       q.then(({ data }: any) => {
         const seen = new Map<string, string>();
         (data || []).forEach((x: any) => [x.departure_point, x.arrival_point, x.destination].forEach(v => {
-          const t = String(v ?? '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t.toUpperCase());
+          const t = String(v ?? '').trim(); if (t && !seen.has(placeNorm(t))) seen.set(placeNorm(t), (PLACE_ALIASES[norm(t)] || t).toUpperCase());
         }));
         setPlaceOptions(Array.from(seen.values()).sort());
       });
@@ -437,7 +440,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
   };
   const placeSuggestions = useMemo(() => {
     const seen = new Map<string, string>();
-    const add = (v: any) => { const t = String(v ?? '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t.toUpperCase()); };
+    const add = (v: any) => { const t = String(v ?? '').trim(); if (t && !seen.has(placeNorm(t))) seen.set(placeNorm(t), (PLACE_ALIASES[norm(t)] || t).toUpperCase()); };
     placeOptions.forEach(add);
     trips.forEach(t => { add(t.departure_point); add(t.arrival_point); });
     rates.forEach(r => { add(r.from_place); add(r.to_place); });
@@ -469,7 +472,8 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
       }
       // route rates
       for (const r of routeDraft) {
-        const row = { product: clean(r.product), from_place: clean(r.from_place), to_place: clean(r.to_place), amount: Number(r.amount), third_trip_amount: Number(r.third) > 0 ? Number(r.third) : null };
+        const canon = (v: string) => { const c = clean(v); return c ? (PLACE_ALIASES[norm(c)] || c).toUpperCase() : null; };
+        const row = { product: clean(r.product), from_place: canon(r.from_place), to_place: canon(r.to_place), amount: Number(r.amount), third_trip_amount: Number(r.third) > 0 ? Number(r.third) : null };
         if (r.id) { keepIds.add(r.id); ops.push(supabase.from('allowance_rates').update(row).eq('id', r.id)); }
         else ops.push(supabase.from('allowance_rates').insert({ ...row, sub_account: subAccount }));
       }
