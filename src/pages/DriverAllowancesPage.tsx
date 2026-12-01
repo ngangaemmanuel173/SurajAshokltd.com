@@ -12,6 +12,33 @@ import { resolveNamesToIds } from '@/lib/importLookups';
 const inputCls = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-500';
 const labelCls = 'block text-xs font-semibold text-slate-600 mb-1';
 
+/** Place picker: clicking the field or the arrow lists EVERY place; it only narrows the list once you start typing. */
+function PlaceInput({ value, onChange, options, placeholder }: { value: string; onChange: (v: string) => void; options: string[]; placeholder?: string }) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState(false);
+  const q = value.trim().toLowerCase();
+  const shown = typed && q ? options.filter(o => o.toLowerCase().includes(q)) : options;
+  return (
+    <div className="relative">
+      <input value={value} placeholder={placeholder} className={inputCls + ' pr-7'} autoComplete="off"
+        onFocus={() => { setTyped(false); setOpen(true); }}
+        onBlur={() => setOpen(false)}
+        onChange={e => { setTyped(true); setOpen(true); onChange(e.target.value); }} />
+      <button type="button" tabIndex={-1} aria-label="Show all places"
+        onMouseDown={e => { e.preventDefault(); setTyped(false); setOpen(o => !o); }}
+        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 text-[10px]">▼</button>
+      {open && shown.length > 0 && (
+        <ul className="absolute left-0 right-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
+          {shown.map(o => (
+            <li key={o} onMouseDown={e => { e.preventDefault(); onChange(o); setOpen(false); }}
+              className="cursor-pointer px-3 py-1.5 text-slate-700 hover:bg-slate-100">{o}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /* ---------- date helpers (all local time, "YYYY-MM-DD" strings) ---------- */
 const pad = (n: number) => String(n).padStart(2, '0');
 const toStr = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -176,6 +203,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
   const [defaultDraft, setDefaultDraft] = useState('');
   const [routeDraft, setRouteDraft] = useState<{ key: string; id?: string; product: string; from_place: string; to_place: string; amount: string; third: string }[]>([]);
   const [productOptions, setProductOptions] = useState<string[]>([]);
+  const [placeOptions, setPlaceOptions] = useState<string[]>([]);
   const byProduct = subAccount !== 'mcl'; // CSL (and the long-distance accounts) pay by product; MCL pays by route
   const [savingRates, setSavingRates] = useState(false);
   const syncing = useRef(false);
@@ -383,6 +411,20 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
       key: r.id, id: r.id, product: r.product || '', from_place: r.from_place || '', to_place: r.to_place || '', amount: String(r.amount), third: r.third_trip_amount ? String(r.third_trip_amount) : '',
     })));
     setRatesOpen(true);
+    // every place used on ANY of this sub-account's trips (not just this week), so each route can be picked from the list
+    {
+      const placeSrc = TRIP_SOURCE[subAccount];
+      const q = placeSrc
+        ? supabase.from(placeSrc.table).select('*').limit(5000)
+        : supabase.from('sub_account_trips').select('*').eq('sub_account', subAccount).limit(5000);
+      q.then(({ data }: any) => {
+        const seen = new Map<string, string>();
+        (data || []).forEach((x: any) => [x.departure_point, x.arrival_point, x.destination].forEach(v => {
+          const t = String(v ?? '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t.toUpperCase());
+        }));
+        setPlaceOptions(Array.from(seen.values()).sort());
+      });
+    }
     // every product used on this sub-account's trips, so they can be picked from the list
     const src = TRIP_SOURCE[subAccount];
     if (byProduct && src) {
@@ -394,11 +436,13 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     }
   };
   const placeSuggestions = useMemo(() => {
-    const set = new Set<string>();
-    trips.forEach(t => { if (t.departure_point) set.add(t.departure_point); if (t.arrival_point) set.add(t.arrival_point); });
-    rates.forEach(r => { if (r.from_place) set.add(r.from_place); if (r.to_place) set.add(r.to_place); });
-    return Array.from(set).sort();
-  }, [trips, rates]);
+    const seen = new Map<string, string>();
+    const add = (v: any) => { const t = String(v ?? '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t.toUpperCase()); };
+    placeOptions.forEach(add);
+    trips.forEach(t => { add(t.departure_point); add(t.arrival_point); });
+    rates.forEach(r => { add(r.from_place); add(r.to_place); });
+    return Array.from(seen.values()).sort();
+  }, [placeOptions, trips, rates]);
   const productSuggestions = useMemo(() => {
     const set = new Set<string>(productOptions);
     trips.forEach(t => { const v = String(t.product || t.item || '').trim(); if (v) set.add(v.toUpperCase()); });
@@ -672,16 +716,15 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
                   className="text-xs font-semibold text-blue-600 hover:underline">{byProduct ? '+ Add product' : '+ Add route'}</button>
               </div>
               <datalist id="allowance-products">{productSuggestions.map(p => <option key={p} value={p} />)}</datalist>
-              <datalist id="allowance-places">{placeSuggestions.map(p => <option key={p} value={p} />)}</datalist>
               {routeDraft.length === 0 && <p className="text-xs text-slate-400">{byProduct ? 'No product rates yet. Add each product with its allowance.' : 'No route rates yet. Add each route with its allowance.'}</p>}
               {routeDraft.map(r => (
                 <div key={r.key} className={`grid ${byProduct ? 'grid-cols-[1.2fr_1fr_1fr_5rem_5rem_auto]' : 'grid-cols-[1fr_1fr_5rem_5rem_auto]'} gap-2 items-center`}>
                   {byProduct && <input list="allowance-products" value={r.product} placeholder="Product" className={inputCls}
                     onChange={e => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, product: e.target.value } : x))} />}
-                  <input list="allowance-places" value={r.from_place} placeholder={byProduct ? "From (optional)" : "From"} className={inputCls}
-                    onChange={e => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, from_place: e.target.value } : x))} />
-                  <input list="allowance-places" value={r.to_place} placeholder={byProduct ? "To (optional)" : "To"} className={inputCls}
-                    onChange={e => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, to_place: e.target.value } : x))} />
+                  <PlaceInput options={placeSuggestions} value={r.from_place} placeholder={byProduct ? "From (optional)" : "From"}
+                    onChange={v => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, from_place: v } : x))} />
+                  <PlaceInput options={placeSuggestions} value={r.to_place} placeholder={byProduct ? "To (optional)" : "To"}
+                    onChange={v => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, to_place: v } : x))} />
                   <input type="number" min="0" value={r.amount} placeholder="KES" className={inputCls}
                     onChange={e => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, amount: e.target.value } : x))} />
                   <input type="number" min="0" value={r.third} placeholder="3rd trip" title="Allowance for the driver's 3rd trip of the day and after (leave empty to pay the same amount)" className={inputCls}
