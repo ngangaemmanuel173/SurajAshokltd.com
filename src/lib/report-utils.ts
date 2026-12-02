@@ -125,3 +125,6 @@ export function normalizeTyre(t: any) {
     status: t.status === 'fitted' ? 'in_use' : t.status === 'disposed' ? 'retired' : t.status,
   };
 }
+
+/** Tyre costs are hidden from the cost reports for now. Set to true to show the Tyres column / Tyre Costs per Truck again. */
+export const SHOW_TYRE_COST = false;
