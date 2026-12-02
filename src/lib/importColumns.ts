@@ -16,7 +16,8 @@ export const LONG_TRIP_COLUMNS = [
 ];
 
 // Tarmal: same as PN Mashru but its revenue is not taken from the trips, so no amount column
-export const TARMAL_TRIP_COLUMNS = LONG_TRIP_COLUMNS.filter(c => c !== 'trip_amount');
+// Tarmal is the only account that records the distance (km) of each trip
+export const TARMAL_TRIP_COLUMNS = [...LONG_TRIP_COLUMNS.filter(c => c !== 'trip_amount'), 'distance_km'];
 
 export const FUEL_COLUMNS = [
   'refuel_date', 'truck_plate', 'trailer_number', 'driver_name', 'departure_point', 'destination',
