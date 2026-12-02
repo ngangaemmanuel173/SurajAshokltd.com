@@ -57,8 +57,12 @@ export async function loadDashboardRaw(
   toMonth: string,
   mclArea?: string | null,
 ): Promise<DashRaw> {
-  const start = `${fromMonth}-01`;
-  const end = endOfMonth(toMonth);
+  // fromMonth / toMonth are either 'YYYY-MM' (whole months) or 'YYYY-MM-DD' (exact days, e.g. 12 Nov to 3 Dec)
+  const start = fromMonth.length > 7 ? fromMonth : `${fromMonth}-01`;
+  const end = toMonth.length > 7 ? toMonth : endOfMonth(toMonth);
+  // Revenue entries are monthly figures, so they are read for every month the range touches
+  const revStart = `${start.slice(0, 7)}-01`;
+  const revEnd = endOfMonth(end.slice(0, 7));
   const inRange = (d: unknown) => {
     const s = String(d ?? '').slice(0, 10);
     return !!s && s >= start && s <= end;
@@ -77,7 +81,7 @@ export async function loadDashboardRaw(
       return q.order('id');
     }),
     sa === 'mcl' ? supabase.from('mcl_rates').select('*').eq('sub_account', 'mcl') : Promise.resolve({ data: [] as any[], error: null }),
-    supabase.from('truck_revenue').select('vehicle_id, period, amount').eq('sub_account', sa).gte('period', start).lte('period', end),
+    supabase.from('truck_revenue').select('vehicle_id, period, amount').eq('sub_account', sa).gte('period', revStart).lte('period', revEnd),
     pagedAll(() => supabase.from('sub_account_fuel').select('vehicle_id, driver_id, total_cost').eq('sub_account', sa).gte('refuel_date', start).lte('refuel_date', end).order('id')),
     pagedAll(() => supabase.from('spare_parts_v2').select('id, unit_cost, status, current_truck_id, installed_date, purchase_date, created_at').eq('sub_account', sa).order('id')),
     pagedAll(() => supabase.from('tyre_costs_v').select('id, unit_cost, current_truck_id, fitted_date').eq('sub_account', sa).gte('fitted_date', start).lte('fitted_date', end).order('id')),
