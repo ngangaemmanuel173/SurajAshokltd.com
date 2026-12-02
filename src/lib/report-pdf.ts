@@ -267,9 +267,11 @@ function buildDefaultSections(
           y = tableRow(`  ${v.name}`, `${v.count} trips | KES ${fmtKES(v.mileage)}`, y);
         });
 
-        // Total distance
-        const totalDist = trips.reduce((s: number, t: any) => s + Number(t.distance_km || 0), 0);
-        y = tableRow('Total Distance', `${fmtNum(totalDist)} km`, y);
+        // Total distance (only Tarmal records the km of each trip)
+        if (subAccount === 'tarmal') {
+          const totalDist = trips.reduce((s: number, t: any) => s + Number(t.distance_km || 0), 0);
+          y = tableRow('Total Distance', `${fmtNum(totalDist)} km`, y);
+        }
         return y;
       },
     },
