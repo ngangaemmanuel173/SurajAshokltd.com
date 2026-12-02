@@ -13,6 +13,7 @@ import { resolveNamesToIds } from '@/lib/importLookups';
 import { REVENUE_COLUMNS, TRUCK_COST_COLUMNS, COST_ENTRY_COLUMNS, SALARY_COLUMNS } from '@/lib/importColumns';
 import { downloadTemplate, type TemplateName } from '@/lib/templates';
 import { withVat, VAT_MULTIPLIER } from '@/lib/vat';
+import { SHOW_TYRE_COST } from '@/lib/report-utils';
 import { dayTotals, parseSources, TRIP_NUMS, type McRate } from '@/lib/mclGrid';
 
 /* ------------------------------------------------------------------ */
@@ -276,7 +277,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
       const revenue = Math.round(mclByTruck[v.id] || 0) + manualMonths.reduce((acc: number, x: any) => acc + Number(x.amount || 0), 0);
       const fuel = sum(d.fuel, 'vehicle_id', v.id, 'total_cost');
       const spares = sum(spareItems, 'truck', v.id, 'cost');
-      const tyres = sum(tyreItems, 'truck', v.id, 'cost');
+      const tyres = SHOW_TYRE_COST ? sum(tyreItems, 'truck', v.id, 'cost') : 0;
       const salaries = sum(salariesF, 'vehicle_id', v.id, 'amount');
       const other = sum(d.costs, 'vehicle_id', v.id, 'amount');
       const insurance = sum(d.truckCosts, 'vehicle_id', v.id, 'insurance');
@@ -296,8 +297,8 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     + allowancesF.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0);
 
   const exportCsv = () => {
-    const head = ['Truck', 'Sub-account', 'Revenue', 'Fuel', 'Spares', 'Tyres', 'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other truck costs', 'Total cost', 'Profit'];
-    const lines = rows.map((r: any) => [r.plate, subLabel(r.sub), r.revenue, r.fuel, r.spares, r.tyres, r.salaries, r.insurance, r.loans, r.allowance, r.other, r.cost, r.profit].join(','));
+    const head = ['Truck', 'Sub-account', 'Revenue', 'Fuel', 'Spares', ...(SHOW_TYRE_COST ? ['Tyres'] : []), 'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other truck costs', 'Total cost', 'Profit'];
+    const lines = rows.map((r: any) => [r.plate, subLabel(r.sub), r.revenue, r.fuel, r.spares, ...(SHOW_TYRE_COST ? [r.tyres] : []), r.salaries, r.insurance, r.loans, r.allowance, r.other, r.cost, r.profit].join(','));
     const blob = new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `truck-profit-${fromM}_to_${toM}.csv`; a.click();
   };
@@ -575,19 +576,19 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
           {view === 'summary' && (
             <div className="space-y-3">
               <div className="flex justify-end"><button onClick={exportCsv} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700"><Download className="h-4 w-4" /> Export CSV</button></div>
-              <Table head={['Truck', ...(effSub === 'all' ? ['Sub-account'] : []), 'Revenue', 'Fuel', 'Spares', 'Tyres', 'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other costs', 'Total cost', 'Profit']}>
+              <Table head={['Truck', ...(effSub === 'all' ? ['Sub-account'] : []), 'Revenue', 'Fuel', 'Spares', ...(SHOW_TYRE_COST ? ['Tyres'] : []), 'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other costs', 'Total cost', 'Profit']}>
                 {rows.map((r: any) => (
                   <tr key={r.id}><td className="font-bold">{r.plate}</td>{effSub === 'all' && <td>{subLabel(r.sub)}</td>}
-                    <Num v={r.revenue} /><Num v={r.fuel} /><Num v={r.spares} /><Num v={r.tyres} /><Num v={r.salaries} /><Num v={r.insurance} /><Num v={r.loans} /><Num v={r.allowance} /><Num v={r.other} /><Num v={r.cost} bold />
+                    <Num v={r.revenue} /><Num v={r.fuel} /><Num v={r.spares} />{SHOW_TYRE_COST && <Num v={r.tyres} />}<Num v={r.salaries} /><Num v={r.insurance} /><Num v={r.loans} /><Num v={r.allowance} /><Num v={r.other} /><Num v={r.cost} bold />
                     <td className={`text-right tabular-nums font-bold ${r.profit < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{kes(r.profit)}</td></tr>
                 ))}
-                <tr className="bg-slate-50 font-bold"><td>TOTAL</td>{effSub === 'all' && <td />}<Num v={tot.revenue || 0} bold /><Num v={tot.fuel || 0} bold /><Num v={tot.spares || 0} bold /><Num v={tot.tyres || 0} bold /><Num v={tot.salaries || 0} bold /><Num v={tot.insurance || 0} bold /><Num v={tot.loans || 0} bold /><Num v={tot.allowance || 0} bold /><Num v={tot.other || 0} bold /><Num v={tot.cost || 0} bold />
+                <tr className="bg-slate-50 font-bold"><td>TOTAL</td>{effSub === 'all' && <td />}<Num v={tot.revenue || 0} bold /><Num v={tot.fuel || 0} bold /><Num v={tot.spares || 0} bold />{SHOW_TYRE_COST && <Num v={tot.tyres || 0} bold />}<Num v={tot.salaries || 0} bold /><Num v={tot.insurance || 0} bold /><Num v={tot.loans || 0} bold /><Num v={tot.allowance || 0} bold /><Num v={tot.other || 0} bold /><Num v={tot.cost || 0} bold />
                   <td className={`text-right tabular-nums ${(tot.profit || 0) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{kes(tot.profit || 0)}</td></tr>
               </Table>
               <p className="text-xs text-slate-500">
                 Costs not tied to a truck (whole sub-account overheads, financial and employment costs, unallocated salaries and driver allowances, spares bought for store/office): <b>{kes(unallocated)}</b>.
                 Profit after these: <b>{kes((tot.profit || 0) - (truck === 'all' ? unallocated : 0))}</b>{truck !== 'all' && ' (shown for all trucks only)'}.
-                Spares are counted in the month they are bought (purchase date), on the truck they are fitted to or under store/office; tyres when fitted; fuel from the Fuel page; revenue from the Revenue tab; insurance and loans from the Insurance, Loans &amp; Allowance tab; driver allowance from each sub-account's Driver Allowances page (weekly totals with no truck are split over the trucks that driver drove that week; plus any typed in that tab).
+                Spares are counted in the month they are bought (purchase date), on the truck they are fitted to or under store/office; fuel from the Fuel page; revenue from the Revenue tab; insurance and loans from the Insurance, Loans &amp; Allowance tab; driver allowance from each sub-account's Driver Allowances page (weekly totals with no truck are split over the trucks that driver drove that week; plus any typed in that tab).
               </p>
             </div>
           )}
@@ -709,15 +710,15 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
 
           {view === 'maintenance' && (
             <div className="space-y-4">
-              <p className="text-sm text-slate-500">Spares, tyres and fuel per truck. Spares are counted in the month they were bought; ones not fitted to a truck show as Unallocated (store/office). A spare with no purchase date is counted in the month it was installed, or the month it was added.</p>
-              <Table head={['Truck', 'Spares', 'Tyres', 'Fuel', 'Total']}>
-                {rows.map((r: any) => <tr key={r.id}><td className="font-bold">{r.plate}</td><Num v={r.spares} /><Num v={r.tyres} /><Num v={r.fuel} /><Num v={r.spares + r.tyres + r.fuel} bold /></tr>)}
-                {truck === 'all' && sparesNoTruck > 0 && <tr><td className="font-bold italic">Unallocated (store/office)</td><Num v={sparesNoTruck} /><Num v={0} /><Num v={0} /><Num v={sparesNoTruck} bold /></tr>}
-                <tr className="bg-slate-50 font-bold"><td>TOTAL</td><Num v={(tot.spares || 0) + (truck === 'all' ? sparesNoTruck : 0)} bold /><Num v={tot.tyres || 0} bold /><Num v={tot.fuel || 0} bold /><Num v={(tot.spares || 0) + (truck === 'all' ? sparesNoTruck : 0) + (tot.tyres || 0) + (tot.fuel || 0)} bold /></tr>
+              <p className="text-sm text-slate-500">Spares and fuel per truck. Spares are counted in the month they were bought; ones not fitted to a truck show as Unallocated (store/office). A spare with no purchase date is counted in the month it was installed, or the month it was added.</p>
+              <Table head={['Truck', 'Spares', ...(SHOW_TYRE_COST ? ['Tyres'] : []), 'Fuel', 'Total']}>
+                {rows.map((r: any) => <tr key={r.id}><td className="font-bold">{r.plate}</td><Num v={r.spares} />{SHOW_TYRE_COST && <Num v={r.tyres} />}<Num v={r.fuel} /><Num v={r.spares + r.tyres + r.fuel} bold /></tr>)}
+                {truck === 'all' && sparesNoTruck > 0 && <tr><td className="font-bold italic">Unallocated (store/office)</td><Num v={sparesNoTruck} />{SHOW_TYRE_COST && <Num v={0} />}<Num v={0} /><Num v={sparesNoTruck} bold /></tr>}
+                <tr className="bg-slate-50 font-bold"><td>TOTAL</td><Num v={(tot.spares || 0) + (truck === 'all' ? sparesNoTruck : 0)} bold />{SHOW_TYRE_COST && <Num v={tot.tyres || 0} bold />}<Num v={tot.fuel || 0} bold /><Num v={(tot.spares || 0) + (truck === 'all' ? sparesNoTruck : 0) + (tot.tyres || 0) + (tot.fuel || 0)} bold /></tr>
               </Table>
-              <h3 className="text-sm font-bold text-slate-700">Spares and tyres detail</h3>
+              <h3 className="text-sm font-bold text-slate-700">{SHOW_TYRE_COST ? 'Spares and tyres detail' : 'Spares detail'}</h3>
               <Table head={['Date', 'Type', 'Item', 'Truck', 'Sub-account', 'Cost']}>
-                {[...spareItems.map((i: any) => ({ ...i, type: 'Spare' })), ...tyreItems.map((i: any) => ({ ...i, type: 'Tyre' }))]
+                {[...spareItems.map((i: any) => ({ ...i, type: 'Spare' })), ...(SHOW_TYRE_COST ? tyreItems : []).map((i: any) => ({ ...i, type: 'Tyre' }))]
                   .filter((i: any) => truck === 'all' || i.truck === truck)
                   .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)))
                   .map((i: any, n: number) => <tr key={n}><td>{i.date}</td><td>{i.type}</td><td>{i.name}</td><td>{plate[i.truck] || (i.type === 'Spare' ? 'Store/office' : '—')}</td><td>{subLabel(i.sub || vehSub[i.truck] || '')}</td><Num v={i.cost} /></tr>)}
