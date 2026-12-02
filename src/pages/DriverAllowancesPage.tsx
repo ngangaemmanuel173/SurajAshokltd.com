@@ -273,7 +273,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     let allowRows: any[] = a.data || [];
 
     // Allowances are calculated automatically: every trip with a driver that has no allowance yet gets one from the saved rates.
-    if (!isCsl && !rt.error && !syncing.current) {
+    if (!isCsl && !isTarmal && !rt.error && !syncing.current) {
       syncing.current = true;
       try {
         const plate = Object.fromEntries((v.data || []).map((x: any) => [x.id, x.plate_number]));
@@ -291,7 +291,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     }
     setRows(allowRows); setDrivers(d.data || []); setVehicles(v.data || []); setTrips(tripRows);
     setLoading(false);
-  }, [subAccount, rangeStart, rangeEnd, toast, who, isCsl]);
+  }, [subAccount, rangeStart, rangeEnd, toast, who, isCsl, isTarmal]);
   useEffect(() => { load(); }, [load]);
 
   const dName = useMemo(() => Object.fromEntries(drivers.map(d => [d.id, d.name])), [drivers]);
@@ -545,6 +545,47 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     if (monthOn) list = list.filter(d => grid[d.id]);
     return list.map(d => ({ ...d, total: driverTotal(d.id) }));
   }, [drivers, driverF, grid, monthOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  // TARMAL: every trip of the week from the Trips page, with a box to key in that trip's allowance (no rates, nothing automatic)
+  const tarmalTrips = useMemo(() => !isTarmal ? [] : trips
+    .filter(t => t.status !== 'cancelled' && (driverF === 'all' || t.driver_id === driverF) && (truckF === 'all' || t.vehicle_id === truckF))
+    .map(t => {
+      const mine = rows.filter(r => r.trip_id === t.id);
+      return { t, mine, amount: mine.reduce((a, r) => a + Number(r.amount || 0), 0) };
+    }), [isTarmal, trips, rows, driverF, truckF]);
+  const [tripDrafts, setTripDrafts] = useState<Record<string, string>>({});
+  const [savingTrip, setSavingTrip] = useState('');
+  useEffect(() => { setTripDrafts({}); }, [rows, weekStart]);
+  const saveTripAllowance = async (t: any, mine: any[], current: number) => {
+    const raw = (tripDrafts[t.id] ?? '').trim();
+    const val = raw === '' ? 0 : Number(raw.replace(/,/g, ''));
+    if (!Number.isFinite(val) || val < 0) { toast('Enter a valid amount', 'error'); return; }
+    if (val === current) { setTripDrafts(d => { const n = { ...d }; delete n[t.id]; return n; }); return; }
+    if (!t.driver_id) { toast('This trip has no driver. Add the driver on the Trips page first.', 'error'); return; }
+    setSavingTrip(t.id);
+    try {
+      if (val > 0) {
+        const payload = { amount: val, notes: 'Keyed in', driver_id: t.driver_id, vehicle_id: t.vehicle_id || null, allowance_date: t.trip_date };
+        if (mine.length) {
+          const up = await supabase.from('driver_allowances').update(payload).eq('id', mine[0].id);
+          if (up.error) throw up.error;
+          if (mine.length > 1) {
+            const del = await supabase.from('driver_allowances').delete().in('id', mine.slice(1).map(r => r.id));
+            if (del.error) throw del.error;
+          }
+        } else {
+          const ins = await supabase.from('driver_allowances').insert({ ...payload, sub_account: subAccount, trip_id: t.id, trip_ref: tripLabel(t), entered_by: who });
+          if (ins.error) throw ins.error;
+        }
+        toast('Allowance saved');
+      } else if (mine.length) {
+        const del = await supabase.from('driver_allowances').delete().in('id', mine.map(r => r.id));
+        if (del.error) throw del.error;
+        toast('Allowance cleared');
+      }
+      await load();
+    } catch (e: any) { toast(e?.message || 'Could not save the allowance', 'error'); }
+    finally { setSavingTrip(''); }
+  };
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingDriver, setSavingDriver] = useState('');
   useEffect(() => { setDrafts({}); }, [rows, weekStart, monthOn]);
@@ -627,13 +668,13 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl text-white" style={{ background: portalColor }}><Wallet className="h-6 w-6" /></div>
-          <div><h2 className="text-lg font-bold text-slate-800">Driver Allowances</h2><p className="text-sm text-slate-500">{isCsl ? 'Key in the total to be paid to each driver for the week · week runs Saturday to Friday' : 'Allowance per trip is set once under Allowance rates and calculated from the trips · week runs Saturday to Friday'}</p></div>
+          <div><h2 className="text-lg font-bold text-slate-800">Driver Allowances</h2><p className="text-sm text-slate-500">{isCsl ? 'Key in the total to be paid to each driver for the week · week runs Saturday to Friday' : isTarmal ? 'Trips come from the Trips page: key in the allowance for each trip · week runs Saturday to Friday' : 'Allowance per trip is set once under Allowance rates and calculated from the trips · week runs Saturday to Friday'}</p></div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!isCsl && <button onClick={openRates} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          {!isCsl && !isTarmal && <button onClick={openRates} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <Settings2 className="h-4 w-4" /> Allowance rates
           </button>}
-          {!isCsl && <button onClick={() => recalcWeek()} disabled={generating} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          {!isCsl && !isTarmal && <button onClick={() => recalcWeek()} disabled={generating} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <Zap className="h-4 w-4" /> {generating ? 'Working...' : 'Recalculate week'}
           </button>}
           <button onClick={isCsl ? exportCslCsv : exportCsv} disabled={visible.length === 0} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
@@ -648,7 +689,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
         </div>
       </div>
 
-      {isCsl ? null : ratesError ? (
+      {(isCsl || isTarmal) ? null : ratesError ? (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           The allowance rates table is not set up yet ({ratesError}). Run the <b>allowance_rates</b> SQL migration in Supabase, then refresh.
         </div>
@@ -750,6 +791,39 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
         )
       ) : (
         <>
+          {isTarmal && (
+            <div className="card table-wrapper overflow-x-auto">
+              <div className="px-4 pt-3 pb-1">
+                <p className="text-sm font-bold text-slate-800">Trips this week</p>
+                <p className="text-[11px] text-slate-400">Type the allowance for each trip and press Enter (or click away) to save. Clear the box to remove it.</p>
+              </div>
+              <table className="data-table">
+                <thead><tr><th>Date</th><th>Truck</th><th>Driver</th><th>Product</th><th>Route</th><th className="text-right">Allowance (KES)</th></tr></thead>
+                <tbody>
+                  {tarmalTrips.length === 0 ? (
+                    <tr><td colSpan={6} className="py-6 text-center text-sm text-slate-400">No trips this week. Add trips on the Trips page and they will appear here.</td></tr>
+                  ) : tarmalTrips.map(({ t, mine, amount }) => (
+                    <tr key={t.id}>
+                      <td className="whitespace-nowrap">{dayName(t.trip_date)} {fmtDate(t.trip_date)}</td>
+                      <td className="whitespace-nowrap">{vName[t.vehicle_id] || '—'}</td>
+                      <td className="font-medium whitespace-nowrap">{dName[t.driver_id] || <span className="text-amber-600">No driver</span>}</td>
+                      <td>{t.item || t.product || '—'}</td>
+                      <td className="whitespace-nowrap">{t.departure_point || '?'} → {t.arrival_point || t.destination || '?'}</td>
+                      <td className="text-right">
+                        <input type="number" min="0" inputMode="numeric" placeholder="0"
+                          disabled={savingTrip === t.id || !t.driver_id}
+                          value={tripDrafts[t.id] ?? (amount ? String(amount) : '')}
+                          onChange={e => setTripDrafts(d => ({ ...d, [t.id]: e.target.value }))}
+                          onBlur={() => { if (tripDrafts[t.id] !== undefined) saveTripAllowance(t, mine, amount); }}
+                          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                          className="w-32 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-right text-sm font-bold text-slate-800 outline-none focus:border-slate-500 disabled:opacity-50" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           {/* Weekly grid */}
           <div className="card table-wrapper overflow-x-auto">
             <table className="data-table">
@@ -792,7 +866,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
           </div>
 
           {/* Entries */}
-          {visible.length === 0 ? (
+          {isTarmal ? null : visible.length === 0 ? (
             <div className="card"><EmptyState icon={<Wallet className="h-8 w-8" />} title="No allowances this week" message="Allowances appear here automatically for trips with a driver once an allowance rate is set. You can also add one by hand or click a day in the grid." /></div>
           ) : (
             <div className="card table-wrapper overflow-x-auto">
