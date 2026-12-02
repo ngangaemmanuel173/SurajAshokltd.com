@@ -7,7 +7,7 @@ import { SubAccount, PORTALS } from '@/lib/portals';
 import { supabase } from '@/lib/supabase';
 import {
   getLastWeekRange, getCurrentWeekRange, isSaturday, fmtDate, toISODate,
-  isWeeklyReviewed, markWeeklyReviewed, ReportData, ReportFilters, normalizeTyre,
+  isWeeklyReviewed, markWeeklyReviewed, ReportData, ReportFilters, normalizeTyre, SHOW_TYRE_COST,
   tripsAsTallies,
 } from '@/lib/report-utils';
 import { generateReportPDF, generateCombinedReportPDF } from '@/lib/report-pdf';
@@ -365,6 +365,7 @@ function SubAccountSummary({
         ))}
       </div>
 
+      {SHOW_TYRE_COST && (
       <div className="card p-4 space-y-2">
         <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
           <RotateCw className="h-4 w-4" style={{ color: portal.color }} /> Tyre Costs per Truck
@@ -392,6 +393,7 @@ function SubAccountSummary({
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 }
