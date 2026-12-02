@@ -236,6 +236,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
   const [routeDraft, setRouteDraft] = useState<{ key: string; id?: string; product: string; from_place: string; to_place: string; amount: string; third: string }[]>([]);
   const [productOptions, setProductOptions] = useState<string[]>([]);
   const [placeOptions, setPlaceOptions] = useState<string[]>([]);
+  const isTarmal = subAccount === 'tarmal'; // Tarmal rates: Product is optional, the To place is a must
   const byProduct = subAccount !== 'mcl'; // CSL (and the long-distance accounts) pay by product; MCL pays by route
   const [savingRates, setSavingRates] = useState(false);
   const syncing = useRef(false);
@@ -487,7 +488,8 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     const def = rates.find(r => !norm(r.product) && !norm(r.from_place) && !norm(r.to_place));
     const defAmt = Number(defaultDraft) || 0;
     for (const r of routeDraft) {
-      if (!r.product.trim() && !r.from_place.trim() && !r.to_place.trim()) return toast(byProduct ? 'Each rate needs a product or a From / To place' : 'Each route rate needs a From or a To place', 'error');
+      if (isTarmal && !r.to_place.trim()) return toast('Every rate needs a To place (the Product is optional)', 'error');
+      if (!isTarmal && !r.product.trim() && !r.from_place.trim() && !r.to_place.trim()) return toast(byProduct ? 'Each rate needs a product or a From / To place' : 'Each route rate needs a From or a To place', 'error');
       if (!(Number(r.amount) > 0)) return toast('Enter an amount for every route rate', 'error');
     }
     setSavingRates(true);
@@ -875,19 +877,19 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
             </div>
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className={labelCls + ' mb-0'}>{byProduct ? 'Allowance per product (and route, if needed)' : 'Allowance per route'}</label>
+                <label className={labelCls + ' mb-0'}>{isTarmal ? 'Allowance per destination (To is required, Product is optional)' : byProduct ? 'Allowance per product (and route, if needed)' : 'Allowance per route'}</label>
                 <button onClick={() => setRouteDraft(d => [...d, { key: String(Date.now() + Math.random()), product: '', from_place: '', to_place: '', amount: '', third: '' }])}
-                  className="text-xs font-semibold text-blue-600 hover:underline">{byProduct ? '+ Add product' : '+ Add route'}</button>
+                  className="text-xs font-semibold text-blue-600 hover:underline">{isTarmal ? '+ Add rate' : byProduct ? '+ Add product' : '+ Add route'}</button>
               </div>
               <datalist id="allowance-products">{productSuggestions.map(p => <option key={p} value={p} />)}</datalist>
-              {routeDraft.length === 0 && <p className="text-xs text-slate-400">{byProduct ? 'No product rates yet. Add each product with its allowance.' : 'No route rates yet. Add each route with its allowance.'}</p>}
+              {routeDraft.length === 0 && <p className="text-xs text-slate-400">{isTarmal ? 'No rates yet. Add each destination (To) with its allowance. The product is optional.' : byProduct ? 'No product rates yet. Add each product with its allowance.' : 'No route rates yet. Add each route with its allowance.'}</p>}
               {routeDraft.map(r => (
                 <div key={r.key} className={`grid ${byProduct ? 'grid-cols-[1.2fr_1fr_1fr_5rem_5rem_auto]' : 'grid-cols-[1fr_1fr_5rem_5rem_auto]'} gap-2 items-center`}>
-                  {byProduct && <input list="allowance-products" value={r.product} placeholder="Product" className={inputCls}
+                  {byProduct && <input list="allowance-products" value={r.product} placeholder={isTarmal ? 'Product (optional)' : 'Product'} className={inputCls}
                     onChange={e => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, product: e.target.value } : x))} />}
                   <PlaceInput options={placeSuggestions} value={r.from_place} placeholder={byProduct ? "From (optional)" : "From"}
                     onChange={v => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, from_place: v } : x))} />
-                  <PlaceInput options={placeSuggestions} value={r.to_place} placeholder={byProduct ? "To (optional)" : "To"}
+                  <PlaceInput options={placeSuggestions} value={r.to_place} placeholder={isTarmal ? 'To *' : byProduct ? "To (optional)" : "To"}
                     onChange={v => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, to_place: v } : x))} />
                   <input type="number" min="0" value={r.amount} placeholder="KES" className={inputCls}
                     onChange={e => setRouteDraft(d => d.map(x => x.key === r.key ? { ...x, amount: e.target.value } : x))} />
