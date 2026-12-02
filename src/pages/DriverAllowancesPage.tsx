@@ -6,7 +6,7 @@ import { LoadingSpinner, EmptyState } from '@/components/Shared';
 import { useToast } from '@/components/Toast';
 import { SubAccount } from '@/lib/portals';
 import { BulkImportModal } from '@/components/BulkImportModal';
-import { ALLOWANCE_COLUMNS } from '@/lib/importColumns';
+import { ALLOWANCE_COLUMNS, CSL_WEEKLY_COLUMNS } from '@/lib/importColumns';
 import { resolveNamesToIds } from '@/lib/importLookups';
 
 const inputCls = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-500';
@@ -575,6 +575,32 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     finally { setSavingDriver(''); }
   };
   const periodLabel = monthOn ? monthName(selMonth) : `${dayShort(weekStart)} – ${fmtDate(weekEnd)}`;
+  /** CSL bulk import: one row = one driver's total for one week. A total already saved for that driver + week is replaced. */
+  const cslTransform = (rec: Record<string, any>) => {
+    const r = resolveNamesToIds(rec, vehicles, drivers);
+    if (!r.driver_id) throw new Error('Driver is required');
+    const wd = String(r.week_date ?? '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(wd) || isNaN(parseStr(wd).getTime())) throw new Error('Week date is required (any date in that week, e.g. 2026-11-28)');
+    if (!(Number(r.amount) > 0)) throw new Error('Amount is required');
+    return {
+      sub_account: subAccount, allowance_date: weekStartOf(wd), driver_id: r.driver_id, vehicle_id: null, trip_id: null,
+      trip_ref: 'Weekly total', amount: Number(r.amount), notes: 'Weekly total (keyed in)', entered_by: who,
+    };
+  };
+  const cslInsert = async (rec: Record<string, any>) => {
+    const ws = String(rec.allowance_date).slice(0, 10);
+    const ex = await supabase.from('driver_allowances').select('id')
+      .eq('sub_account', subAccount).eq('driver_id', rec.driver_id).gte('allowance_date', ws).lte('allowance_date', addDays(ws, 6));
+    if (ex.error) return { ok: false, error: ex.error.message };
+    const ins = await supabase.from('driver_allowances').insert(rec);   // add the new total first, then drop the old entries
+    if (ins.error) return { ok: false, error: ins.error.message };
+    const ids = (ex.data || []).map((x: any) => x.id);
+    if (ids.length) {
+      const del = await supabase.from('driver_allowances').delete().in('id', ids);
+      if (del.error) return { ok: false, error: del.error.message };
+    }
+    return { ok: true };
+  };
   const exportCslCsv = () => {
     const lines = [['Driver', 'Total to be paid (KES)'], ...cslRows.map(r => [r.name, r.total]), ['TOTAL', weekTotal]];
     const csv = lines.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -611,7 +637,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
           <button onClick={isCsl ? exportCslCsv : exportCsv} disabled={visible.length === 0} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <Download className="h-4 w-4" /> {monthOn ? 'Export month' : 'Export week'}
           </button>
-          {!isCsl && <button onClick={() => setIsBulkOpen(true)} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          {<button onClick={() => setIsBulkOpen(true)} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <Upload className="h-4 w-4" /> Bulk Import
           </button>}
           {!isCsl && <button onClick={() => openAdd()} className="flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white" style={{ background: portalColor }}>
@@ -717,7 +743,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
                 </tr>
               </tbody>
             </table>
-            {!monthOn && <p className="px-4 py-2 text-[11px] text-slate-400">Type the amount and press Enter (or click away) to save. Clear the box to remove it. To change a week later, pick that week.</p>}
+            {!monthOn && <p className="px-4 py-2 text-[11px] text-slate-400">Type the amount and press Enter (or click away) to save. Clear the box to remove it. To change a week later, pick that week. Bulk Import: one row per driver per week; a total already saved for that driver and week is replaced.</p>}
           </div>
         )
       ) : (
@@ -880,25 +906,40 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
         </div>
       )}
 
-      <BulkImportModal
-        open={isBulkOpen}
-        onClose={() => setIsBulkOpen(false)}
-        tableName="driver_allowances"
-        portalColor={portalColor}
-        subAccount={subAccount}
-        sampleColumns={ALLOWANCE_COLUMNS}
-        sampleRow={[new Date().toISOString().slice(0, 10), '1500', 'DRIVER NAME', 'KDG 123A', 'MICD → CSL', '']}
-        transformRecord={rec => {
-          const r = resolveNamesToIds(rec, vehicles, drivers);
-          // Same checks as the Add Allowance form
-          if (!r.driver_id) throw new Error('Driver is required');
-          if (!r.allowance_date) throw new Error('Date is required');
-          if (!(Number(r.amount) > 0)) throw new Error('Allowance amount is required');
-          r.entered_by = who;
-          return r;
-        }}
-        onSuccess={load}
-      />
+      {isCsl ? (
+        <BulkImportModal
+          open={isBulkOpen}
+          onClose={() => setIsBulkOpen(false)}
+          tableName="csl_weekly_totals"
+          portalColor={portalColor}
+          subAccount={subAccount}
+          sampleColumns={CSL_WEEKLY_COLUMNS}
+          sampleRow={['2026-11-28', 'DRIVER NAME', '12500']}
+          transformRecord={cslTransform}
+          insertRecord={cslInsert}
+          onSuccess={load}
+        />
+      ) : (
+        <BulkImportModal
+          open={isBulkOpen}
+          onClose={() => setIsBulkOpen(false)}
+          tableName="driver_allowances"
+          portalColor={portalColor}
+          subAccount={subAccount}
+          sampleColumns={ALLOWANCE_COLUMNS}
+          sampleRow={[new Date().toISOString().slice(0, 10), '1500', 'DRIVER NAME', 'KDG 123A', 'MICD → CSL', '']}
+          transformRecord={rec => {
+            const r = resolveNamesToIds(rec, vehicles, drivers);
+            // Same checks as the Add Allowance form
+            if (!r.driver_id) throw new Error('Driver is required');
+            if (!r.allowance_date) throw new Error('Date is required');
+            if (!(Number(r.amount) > 0)) throw new Error('Allowance amount is required');
+            r.entered_by = who;
+            return r;
+          }}
+          onSuccess={load}
+        />
+      )}
     </div>
   );
 }
