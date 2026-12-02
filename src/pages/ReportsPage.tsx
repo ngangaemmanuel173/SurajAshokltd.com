@@ -432,7 +432,7 @@ export function ReportsPage({ mclArea, portalColor }: { mclArea: MCLArea | null;
 
       <CollapsibleSection title={`1. Trips Summary (${trips.length} trips)`} icon={<Route className="h-4 w-4" />}>
         <StatRow label="Total Trips" value={String(trips.length)} highlight="green" />
-        <StatRow label="Total Distance" value={`${totalDistance.toLocaleString()} km`} />
+        {subAccount === 'tarmal' && <StatRow label="Total Distance" value={`${totalDistance.toLocaleString()} km`} />}
         {busiestDay && <StatRow label="Busiest Day" value={`${busiestDay[0]} (${busiestDay[1]} trips)`} highlight="amber" />}
         <SubTable headers={['Truck', 'Trips']} rows={tripsByTruck.map(t => [t.plate, t.count])} />
         <p className="text-xs font-semibold text-slate-500 mt-3 mb-1">By Driver</p>
