@@ -116,7 +116,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
   const [toM, setToM] = useState(thisMonth());
   const [truck, setTruck] = useState('all');
   const [loading, setLoading] = useState(true);
-  const [d, setD] = useState<any>({ vehicles: [], drivers: [], fuel: [], hist: [], parts: [], tyres: [], revenue: [], longTrips: [], mclTrips: [], mclRates: [], revenueEntries: [], costs: [], salaries: [], truckCosts: [] });
+  const [d, setD] = useState<any>({ vehicles: [], drivers: [], fuel: [], hist: [], parts: [], tyres: [], revenue: [], longTrips: [], mclTrips: [], mclRates: [], revenueEntries: [], costs: [], salaries: [], truckCosts: [], allowances: [] });
 
   const effSub = lockedSubAccount ?? sub;
   const tdf = useTruckDriverFilter(effSub);
@@ -154,13 +154,22 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
       if (lt.error) toast(`${src} trip amounts could not load (run the trip_amount migration): ${lt.error.message}`, 'error');
       else longTrips.push(...((lt.data as any[]) || []).map(r => ({ ...r, src })));
     }
+    // Driver allowances recorded on the Driver Allowances page (Operations): counted on the truck they were paid for
+    const allowances: any[] = [];
+    for (let from = 0; ; from += 1000) {
+      const pg = await scope(supabase.from('driver_allowances').select('id, sub_account, allowance_date, driver_id, vehicle_id, amount')
+        .gte('allowance_date', start).lte('allowance_date', end).order('allowance_date')).range(from, from + 999);
+      if (pg.error) { toast(`Driver allowances could not load: ${pg.error.message}`, 'error'); break; }
+      allowances.push(...((pg.data as any[]) || []));
+      if (!pg.data || pg.data.length < 1000) break;
+    }
     const mclRatesRes = await supabase.from('mcl_rates').select('*');
     const mclRates = (mclRatesRes.data || []).map((r: any) => ({ ...r, rate_per_ton: Number(r.rate_per_ton), fuel_litres: Number(r.fuel_litres) }));
     const firstErr = [veh, fuel, hist, parts, tyres, rev, costs, sal, tcs].find((r: any) => r.error) as any;
     if (firstErr) toast(`Some data could not load: ${firstErr.error.message}`, 'error');
     setD({
       vehicles: veh.data || [], drivers: drv.data || [], fuel: fuel.data || [], hist: hist.data || [], parts: parts.data || [], mclTrips, longTrips, mclRates,
-      tyres: tyres.data || [], revenue: rev.data || [], revenueEntries: revEnt.data || [], costs: costs.data || [], salaries: sal.data || [], truckCosts: tcs.data || [],
+      tyres: tyres.data || [], revenue: rev.data || [], revenueEntries: revEnt.data || [], costs: costs.data || [], salaries: sal.data || [], truckCosts: tcs.data || [], allowances,
     });
     setLoading(false);
   }, [effSub, fromM, toM, toast]);
@@ -220,6 +229,8 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
 
   const salariesF = useMemo(() => (tdf.driver === 'all' ? d.salaries : d.salaries.filter((x: any) => x.driver_id === tdf.driver)), [d.salaries, tdf.driver]);
 
+  const allowancesF = useMemo(() => (tdf.driver === 'all' ? d.allowances : d.allowances.filter((x: any) => x.driver_id === tdf.driver)), [d.allowances, tdf.driver]);
+
   const rows = useMemo(() => {
     const trucks = reportVehicles.filter((v: any) => (truck === 'all' || v.id === truck) && tdf.okRow(v.id, null));
     const sum = (arr: any[], key: string, id: string, f: string) => arr.filter(x => x[key] === id).reduce((a, x) => a + Number(x[f] || 0), 0);
@@ -235,18 +246,19 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
       const other = sum(d.costs, 'vehicle_id', v.id, 'amount');
       const insurance = sum(d.truckCosts, 'vehicle_id', v.id, 'insurance');
       const loans = sum(d.truckCosts, 'vehicle_id', v.id, 'loan');
-      const allowance = sum(d.truckCosts, 'vehicle_id', v.id, 'driver_allowance');
+      const allowance = sum(allowancesF, 'vehicle_id', v.id, 'amount') + sum(d.truckCosts, 'vehicle_id', v.id, 'driver_allowance');
       const cost = fuel + spares + tyres + salaries + other + insurance + loans + allowance;
       return { id: v.id, plate: v.plate_number, sub: v.sub_account, revenue, fuel, spares, tyres, salaries, insurance, loans, allowance, other, cost, profit: revenue - cost };
     });
-  }, [d, truck, spareItems, tyreItems, salariesF, tdf.okRow, mclByTruck, autoKeys]);
+  }, [d, truck, spareItems, tyreItems, salariesF, allowancesF, tdf.okRow, mclByTruck, autoKeys]);
 
   const tot = rows.reduce((a: any, r: any) => {
     for (const k of ['revenue', 'fuel', 'spares', 'tyres', 'salaries', 'insurance', 'loans', 'allowance', 'other', 'cost', 'profit']) a[k] = (a[k] || 0) + r[k];
     return a;
   }, {} as any);
   const unallocated = (truck === 'all' ? sparesNoTruck : 0) + d.costs.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0)
-    + salariesF.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0);
+    + salariesF.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0)
+    + allowancesF.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0);
 
   const exportCsv = () => {
     const head = ['Truck', 'Sub-account', 'Revenue', 'Fuel', 'Spares', 'Tyres', 'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other truck costs', 'Total cost', 'Profit'];
@@ -538,9 +550,9 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
                   <td className={`text-right tabular-nums ${(tot.profit || 0) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{kes(tot.profit || 0)}</td></tr>
               </Table>
               <p className="text-xs text-slate-500">
-                Costs not tied to a truck (whole sub-account overheads, financial and employment costs, unallocated salaries, spares bought for store/office): <b>{kes(unallocated)}</b>.
+                Costs not tied to a truck (whole sub-account overheads, financial and employment costs, unallocated salaries and driver allowances, spares bought for store/office): <b>{kes(unallocated)}</b>.
                 Profit after these: <b>{kes((tot.profit || 0) - (truck === 'all' ? unallocated : 0))}</b>{truck !== 'all' && ' (shown for all trucks only)'}.
-                Spares are counted in the month they are bought (purchase date), on the truck they are fitted to or under store/office; tyres when fitted; fuel from the Fuel page; revenue from the Revenue tab; insurance, loans and driver allowance from the Insurance, Loans &amp; Allowance tab.
+                Spares are counted in the month they are bought (purchase date), on the truck they are fitted to or under store/office; tyres when fitted; fuel from the Fuel page; revenue from the Revenue tab; insurance and loans from the Insurance, Loans &amp; Allowance tab; driver allowance from the Driver Allowances page (plus any typed in that tab).
               </p>
             </div>
           )}
