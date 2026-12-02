@@ -196,7 +196,7 @@ export function Dashboard({
                 <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Revenue</p><p className="text-sm font-bold text-emerald-600">{kes(t.revenue)}</p></div>
                 <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Fuel Cost</p><p className="text-sm font-bold text-amber-600">{kes(t.fuel)}</p></div>
                 <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Maintenance</p><p className="text-sm font-bold text-rose-600">{kes(t.maintenance)}</p></div>
-                <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Distance</p><p className="text-sm font-bold text-blue-600">{Math.round(t.distance).toLocaleString()} km</p></div>
+                {sa === 'tarmal' && <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Distance</p><p className="text-sm font-bold text-blue-600">{Math.round(t.distance).toLocaleString()} km</p></div>}
                 <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Active Trucks</p><p className="text-sm font-bold text-slate-800">{t.vehicles}</p></div>
                 <div className="bg-slate-50 p-3 rounded-lg"><p className="text-xs text-slate-500">Active Drivers</p><p className="text-sm font-bold text-slate-800">{t.drivers}</p></div>
               </div>
@@ -225,7 +225,7 @@ export function Dashboard({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Total Revenue" value={kes(t?.revenue || 0)} icon={<DollarSign className="h-6 w-6" />} color="emerald" />
-        <StatCard label="Total Distance" value={`${Math.round(t?.distance || 0).toLocaleString()} km`} icon={<Route className="h-6 w-6" />} color="blue" />
+        {currentSubAccount === 'tarmal' && <StatCard label="Total Distance" value={`${Math.round(t?.distance || 0).toLocaleString()} km`} icon={<Route className="h-6 w-6" />} color="blue" />}
         <StatCard label="Fuel Costs" value={kes(t?.fuel || 0)} icon={<Fuel className="h-6 w-6" />} color="amber" />
         <StatCard label="Maintenance Costs" value={kes(t?.maintenance || 0)} icon={<Wrench className="h-6 w-6" />} color="rose" />
       </div>
