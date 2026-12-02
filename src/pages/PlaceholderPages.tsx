@@ -64,6 +64,10 @@ interface SubAccountMetrics {
   activeContainers: number;
 }
 
+const OVERVIEW_TRIP_TABLES: [string, string][] = [
+  ['mcl', 'mcl_trips'], ['csl', 'csl_trips'], ['tarmal', 'tarmal_trips'], ['pn_mashru', 'pn_mashru_trips'],
+];
+
 export function OverviewPage({ color }: { color: string }) {
   const [loading, setLoading] = useState(true);
   const f = useTruckDriverFilter('overview');
@@ -73,14 +77,16 @@ export function OverviewPage({ color }: { color: string }) {
     async function loadMasterOverview() {
       try {
         const [tripsRes, vehiclesRes, driversRes, containersRes, fuelRes] = await Promise.all([
-          supabase.from('sub_account_trips').select('*'),
+          // each sub-account keeps its trips in its own table; tag every row with its account
+          Promise.all(OVERVIEW_TRIP_TABLES.map(([sa, table]) =>
+            supabase.from(table).select('*').then(r => ({ data: (r.data || []).map((x: any) => ({ ...x, sub_account: sa })) })))),
           supabase.from('vehicles').select('*'),
           supabase.from('drivers').select('*'),
           supabase.from('sub_account_containers').select('*'),
           supabase.from('sub_account_fuel').select('*'),
         ]);
 
-        const trips = tripsRes.data || [];
+        const trips = (tripsRes as { data: any[] }[]).flatMap(r => r.data);
         const vehicles = vehiclesRes.data || [];
         const drivers = driversRes.data || [];
         const containers = containersRes.data || [];
@@ -100,7 +106,10 @@ export function OverviewPage({ color }: { color: string }) {
     // Supabase Real-Time Subscriptions for instant updates
     const channel = supabase
       .channel('master-fleet-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'sub_account_trips' }, () => loadMasterOverview())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'mcl_trips' }, () => loadMasterOverview())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'csl_trips' }, () => loadMasterOverview())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tarmal_trips' }, () => loadMasterOverview())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pn_mashru_trips' }, () => loadMasterOverview())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, () => loadMasterOverview())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, () => loadMasterOverview())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sub_account_containers' }, () => loadMasterOverview())
@@ -126,7 +135,7 @@ export function OverviewPage({ color }: { color: string }) {
         totalTrips: saTrips.length,
         revenue: saTrips.reduce((sum: number, t: any) => sum + Number(t.revenue || t.fare || t.amount || 0), 0),
         fuelCost: saFuel.reduce((sum: number, x: any) => sum + Number(x.cost || x.total_cost || x.amount || 0), 0),
-        distance: saTrips.reduce((sum: number, t: any) => sum + Number(t.distance_km || t.distance || t.km || 0), 0),
+        distance: saTrips.reduce((sum: number, t: any) => sum + (sa === 'tarmal' ? Number(t.distance_km || 0) : 0), 0),
         activeTrucks: saVehicles.length,
         activeDrivers: saDrivers.length,
         activeContainers: saContainers.length,
@@ -239,10 +248,12 @@ export function OverviewPage({ color }: { color: string }) {
                     <p className="text-[11px] font-medium text-slate-400 uppercase">Fuel Cost</p>
                     <p className="text-sm font-bold text-slate-700 mt-0.5">KES {data.fuelCost.toLocaleString()}</p>
                   </div>
+                  {portal.key === 'tarmal' && (
                   <div>
                     <p className="text-[11px] font-medium text-slate-400 uppercase">Distance</p>
                     <p className="text-sm font-bold text-slate-700 mt-0.5">{data.distance.toLocaleString()} km</p>
                   </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-3 pt-1">
