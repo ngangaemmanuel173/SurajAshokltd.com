@@ -10,7 +10,7 @@ import { SubAccount, MCLArea, PORTALS } from '@/lib/portals';
 import {
   getLastWeekRange, getCurrentWeekRange, isSaturday, isMonthStart,
   fmtDate, toISODate, isWeeklyReviewed, markWeeklyReviewed,
-  ReportFilters, normalizeTyre,
+  ReportFilters, normalizeTyre, SHOW_TYRE_COST,
 } from '@/lib/report-utils';
 import { useReportData } from '@/lib/use-report-data';
 import { useTruckDriverFilter, TruckDriverBar, filterReportData, filterTyres } from '@/components/TruckDriverFilter';
@@ -464,8 +464,10 @@ export function ReportsPage({ mclArea, portalColor }: { mclArea: MCLArea | null;
         <StatRow label="Average KM per Tyre (Lifecycle)" value={`${avgTyreKm.toLocaleString()} KM`} highlight="green" />
         <StatRow label="Tyres Fitted This Month" value={String(fittedThisMonth)} />
         <StatRow label="Tyres Removed This Month" value={String(removedThisMonth)} />
-        <p className="text-xs font-semibold text-slate-500 mt-3 mb-1">Tyre Cost per Truck</p>
-        <SubTable headers={['Truck', 'Total Tyre Cost (KES)']} rows={tyreCostPerTruck.map(tc => [tc.plate, `KES ${tc.cost.toLocaleString()}`])} />
+        {SHOW_TYRE_COST && (<>
+          <p className="text-xs font-semibold text-slate-500 mt-3 mb-1">Tyre Cost per Truck</p>
+          <SubTable headers={['Truck', 'Total Tyre Cost (KES)']} rows={tyreCostPerTruck.map(tc => [tc.plate, `KES ${tc.cost.toLocaleString()}`])} />
+        </>)}
         {retirementReasons.length > 0 && (
           <>
             <p className="text-xs font-semibold text-slate-500 mt-3 mb-1">Retirement Reasons Breakdown</p>
