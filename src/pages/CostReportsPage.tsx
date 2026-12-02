@@ -157,11 +157,46 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     // Driver allowances recorded on the Driver Allowances page (Operations): counted on the truck they were paid for
     const allowances: any[] = [];
     for (let from = 0; ; from += 1000) {
-      const pg = await scope(supabase.from('driver_allowances').select('id, sub_account, allowance_date, driver_id, vehicle_id, amount')
+      const pg = await scope(supabase.from('driver_allowances').select('id, sub_account, allowance_date, driver_id, vehicle_id, amount, notes, trip_ref')
         .gte('allowance_date', start).lte('allowance_date', end).order('allowance_date')).range(from, from + 999);
       if (pg.error) { toast(`Driver allowances could not load: ${pg.error.message}`, 'error'); break; }
       allowances.push(...((pg.data as any[]) || []));
       if (!pg.data || pg.data.length < 1000) break;
+    }
+    // Weekly totals / typed entries often have no truck. Spread each one over the trucks that driver drove in that
+    // week (Sat-Fri), in proportion to his trips; if he had no trips that week, over his trips in the report period.
+    const shiftDay = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+    const noTruck = allowances.filter(a => !a.vehicle_id && a.driver_id && Number(a.amount) > 0);
+    const allocated = allowances.filter(a => a.vehicle_id || !a.driver_id || !(Number(a.amount) > 0));
+    if (noTruck.length) {
+      const SRC: Record<string, { table: string; dateField: string }> = {
+        csl: { table: 'csl_trips', dateField: 'trip_date' }, mcl: { table: 'mcl_trips', dateField: 'trip_date' },
+        tarmal: { table: 'tarmal_trips', dateField: 'date_loaded' }, pn_mashru: { table: 'pn_mashru_trips', dateField: 'date_loaded' },
+      };
+      const trips: any[] = [];
+      for (const sb of Array.from(new Set(noTruck.map(a => a.sub_account)))) {
+        const src = SRC[sb as string]; if (!src) continue;
+        for (let from = 0; ; from += 1000) {
+          const pg = await supabase.from(src.table).select('*').gte(src.dateField, shiftDay(start, -7)).lte(src.dateField, shiftDay(end, 7)).range(from, from + 999);
+          if (pg.error) { toast(`Trips for allowance split could not load: ${pg.error.message}`, 'error'); break; }
+          for (const r of (pg.data as any[]) || []) {
+            if (r.driver_id && r.vehicle_id && r.status !== 'cancelled' && r[src.dateField]) trips.push({ sub: sb, driver_id: r.driver_id, vehicle_id: r.vehicle_id, date: String(r[src.dateField]).slice(0, 10) });
+          }
+          if (!pg.data || pg.data.length < 1000) break;
+        }
+      }
+      for (const a of noTruck) {
+        const day = String(a.allowance_date).slice(0, 10);
+        const weekly = /weekly/i.test(`${a.notes || ''} ${a.trip_ref || ''}`);
+        const lo = day, hi = weekly ? shiftDay(day, 6) : day;
+        const mine = trips.filter(t => t.sub === a.sub_account && t.driver_id === a.driver_id);
+        let use = mine.filter(t => t.date >= lo && t.date <= hi);
+        if (!use.length) use = mine.filter(t => t.date >= start && t.date <= end);
+        if (!use.length) { allocated.push(a); continue; }
+        const per: Record<string, number> = {};
+        use.forEach(t => { per[t.vehicle_id] = (per[t.vehicle_id] || 0) + 1; });
+        Object.entries(per).forEach(([vid, n]) => allocated.push({ ...a, vehicle_id: vid, amount: Number(a.amount) * n / use.length }));
+      }
     }
     const mclRatesRes = await supabase.from('mcl_rates').select('*');
     const mclRates = (mclRatesRes.data || []).map((r: any) => ({ ...r, rate_per_ton: Number(r.rate_per_ton), fuel_litres: Number(r.fuel_litres) }));
@@ -169,7 +204,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     if (firstErr) toast(`Some data could not load: ${firstErr.error.message}`, 'error');
     setD({
       vehicles: veh.data || [], drivers: drv.data || [], fuel: fuel.data || [], hist: hist.data || [], parts: parts.data || [], mclTrips, longTrips, mclRates,
-      tyres: tyres.data || [], revenue: rev.data || [], revenueEntries: revEnt.data || [], costs: costs.data || [], salaries: sal.data || [], truckCosts: tcs.data || [], allowances,
+      tyres: tyres.data || [], revenue: rev.data || [], revenueEntries: revEnt.data || [], costs: costs.data || [], salaries: sal.data || [], truckCosts: tcs.data || [], allowances: allocated,
     });
     setLoading(false);
   }, [effSub, fromM, toM, toast]);
@@ -552,7 +587,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
               <p className="text-xs text-slate-500">
                 Costs not tied to a truck (whole sub-account overheads, financial and employment costs, unallocated salaries and driver allowances, spares bought for store/office): <b>{kes(unallocated)}</b>.
                 Profit after these: <b>{kes((tot.profit || 0) - (truck === 'all' ? unallocated : 0))}</b>{truck !== 'all' && ' (shown for all trucks only)'}.
-                Spares are counted in the month they are bought (purchase date), on the truck they are fitted to or under store/office; tyres when fitted; fuel from the Fuel page; revenue from the Revenue tab; insurance and loans from the Insurance, Loans &amp; Allowance tab; driver allowance from the Driver Allowances page (plus any typed in that tab).
+                Spares are counted in the month they are bought (purchase date), on the truck they are fitted to or under store/office; tyres when fitted; fuel from the Fuel page; revenue from the Revenue tab; insurance and loans from the Insurance, Loans &amp; Allowance tab; driver allowance from each sub-account's Driver Allowances page (weekly totals with no truck are split over the trucks that driver drove that week; plus any typed in that tab).
               </p>
             </div>
           )}
