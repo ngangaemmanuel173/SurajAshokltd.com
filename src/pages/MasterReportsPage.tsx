@@ -250,6 +250,7 @@ export function MasterReportsPage({ portalColor }: { portalColor: string }) {
             const fuelCost = data.fuel.reduce((s: number, f: any) => s + Number(f.total_cost || 0), 0);
             const tallage = data.tallies.reduce((s: number, t: any) => s + Number(t.net_tallage || 0), 0);
             const mileage = data.trips.reduce((s: number, t: any) => s + Number(t.mileage_payment || 0), 0);
+            const distance = sa === 'tarmal' ? data.trips.reduce((s: number, t: any) => s + Number(t.distance_km || 0), 0) : 0;
             const overdue = data.containers.filter((c: any) => c.status === 'active' && c.detention_validity && new Date(c.detention_validity) < new Date()).length;
 
             return (
@@ -261,6 +262,7 @@ export function MasterReportsPage({ portalColor }: { portalColor: string }) {
                   <div><p className="text-xs text-slate-400">Trips</p><p className="text-lg font-bold text-slate-800">{trips}</p></div>
                   <div><p className="text-xs text-slate-400">Fuel Cost</p><p className="text-lg font-bold text-slate-800">KES {fuelCost.toLocaleString()}</p></div>
                   <div><p className="text-xs text-slate-400">Tallage</p><p className="text-lg font-bold text-slate-800">{tallage.toLocaleString()}</p></div>
+                  {sa === 'tarmal' && <div><p className="text-xs text-slate-400">Distance</p><p className="text-lg font-bold text-slate-800">{distance.toLocaleString()} km</p></div>}
                   <div><p className="text-xs text-slate-400">Mileage</p><p className="text-lg font-bold text-slate-800">KES {mileage.toLocaleString()}</p></div>
                   <div><p className="text-xs text-slate-400">Overdue</p><p className={`text-lg font-bold ${overdue > 0 ? 'text-red-600' : 'text-slate-800'}`}>{overdue}</p></div>
                 </div>
@@ -305,6 +307,7 @@ function SubAccountSummary({
   const fuelCost = data.fuel.reduce((s: number, f: any) => s + Number(f.total_cost || 0), 0);
   const tallage = data.tallies.reduce((s: number, t: any) => s + Number(t.net_tallage || 0), 0);
   const mileage = data.trips.reduce((s: number, t: any) => s + Number(t.mileage_payment || 0), 0);
+  const distance = subAccount === 'tarmal' ? data.trips.reduce((s: number, t: any) => s + Number(t.distance_km || 0), 0) : 0;
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const overdue = data.containers.filter((c: any) => c.status === 'active' && c.detention_validity && new Date(c.detention_validity) < today).length;
 
@@ -326,6 +329,7 @@ function SubAccountSummary({
     { label: 'Trips', value: String(trips) },
     { label: 'Fuel Cost', value: `KES ${fuelCost.toLocaleString()}` },
     { label: 'Net Tallage', value: tallage.toLocaleString() },
+    ...(subAccount === 'tarmal' ? [{ label: 'Total Distance', value: `${distance.toLocaleString()} km` }] : []),
     { label: 'Mileage Pay', value: `KES ${mileage.toLocaleString()}` },
     { label: 'Containers', value: String(data.containers.length) },
     { label: 'Overdue', value: String(overdue) },
