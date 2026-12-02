@@ -2,7 +2,7 @@ import { downloadXlsx } from '@/lib/spreadsheet';
 import { TYRE_TEMPLATE_COLUMNS } from '@/lib/tyreTemplate';
 import {
   CSL_TRIP_COLUMNS, LONG_TRIP_COLUMNS, TARMAL_TRIP_COLUMNS, FUEL_COLUMNS, TALLY_COLUMNS, CONTAINER_COLUMNS,
-  VEHICLE_COMPLIANCE_COLUMNS, DRIVER_COMPLIANCE_COLUMNS, DRIVER_COLUMNS, VEHICLE_COLUMNS, ALLOWANCE_COLUMNS,
+  VEHICLE_COMPLIANCE_COLUMNS, DRIVER_COMPLIANCE_COLUMNS, DRIVER_COLUMNS, VEHICLE_COLUMNS, ALLOWANCE_COLUMNS, CSL_WEEKLY_COLUMNS,
   REVENUE_COLUMNS, TRUCK_COST_COLUMNS, COST_ENTRY_COLUMNS, SALARY_COLUMNS,
 } from '@/lib/importColumns';
 
@@ -12,7 +12,7 @@ export type TemplateName =
   | 'weighbridge' | 'client_deliveries' | 'tyres' | 'vehicle_compliance'
   | 'driver_compliance' | 'products' | 'rate_matrix' | 'daily_dispatch'
   | 'trips_csl' | 'trips_long' | 'trips_tarmal_long' | 'fuel_import' | 'fuel_daily' | 'tallies_import'
-  | 'driver_allowances' | 'truck_revenue' | 'truck_costs' | 'cost_entries' | 'driver_salaries' | 'users';
+  | 'driver_allowances' | 'driver_allowances_csl' | 'truck_revenue' | 'truck_costs' | 'cost_entries' | 'driver_salaries' | 'users';
 
 const HEADERS: Record<TemplateName, string[]> = {
   trips: [
@@ -83,6 +83,7 @@ const HEADERS: Record<TemplateName, string[]> = {
     'Date', 'Truck Plate', 'Driver Name', 'Route', 'Cargo Type', 'Trip Status', 'Notes',
   ],
   driver_allowances: ALLOWANCE_COLUMNS,
+  driver_allowances_csl: CSL_WEEKLY_COLUMNS,
   truck_revenue: REVENUE_COLUMNS,
   truck_costs: TRUCK_COST_COLUMNS,
   cost_entries: COST_ENTRY_COLUMNS,
@@ -95,7 +96,7 @@ export const TEMPLATE_LABELS: Record<TemplateName, string> = {
   spare_part_history: 'Spare part history', containers: 'Containers', drivers: 'Drivers', vehicles: 'Trucks / Vehicles',
   work_records: 'Work records', staff: 'Staff', payroll: 'Payroll', weighbridge: 'Weighbridge', client_deliveries: 'Client deliveries',
   tyres: 'Tyres', vehicle_compliance: 'Vehicle compliance', driver_compliance: 'Driver compliance', products: 'Products',
-  rate_matrix: 'Rate matrix', daily_dispatch: 'Daily dispatch', driver_allowances: 'Driver allowances', truck_revenue: 'Truck revenue', truck_costs: 'Insurance, loans & driver allowance',
+  rate_matrix: 'Rate matrix', daily_dispatch: 'Daily dispatch', driver_allowances: 'Driver allowances', driver_allowances_csl: 'Driver allowances (weekly totals)', truck_revenue: 'Truck revenue', truck_costs: 'Insurance, loans & driver allowance',
   cost_entries: 'Cost entries (financial / employment / overhead)', driver_salaries: 'Driver salaries', users: 'Users',
 };
 
@@ -105,7 +106,7 @@ export function templatesForTab(tab: string, portalSlug: string): TemplateName[]
   switch (tab) {
     case 'trips': return [portalSlug === 'csl' ? 'trips_csl' : portalSlug === 'pn_mashru' ? 'trips_long' : portalSlug === 'tarmal' ? 'trips_tarmal_long' : 'trips'];
     case 'fuel': return [portalSlug === 'mcl' ? 'fuel' : (portalSlug === 'csl' || portalSlug === 'tarmal') ? 'fuel_daily' : 'fuel_import'];
-    case 'allowances': return ['driver_allowances'];
+    case 'allowances': return [portalSlug === 'csl' ? 'driver_allowances_csl' : 'driver_allowances'];
     case 'tallies': return [portalSlug === 'mcl' ? 'tallies' : 'tallies_import'];
     case 'drivers': return ['drivers'];
     case 'vehicles': return ['vehicles'];
