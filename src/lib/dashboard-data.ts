@@ -67,7 +67,7 @@ export async function loadDashboardRaw(
   const note = (what: string, e?: string) => { if (e) errors.push(`${what}: ${e}`); };
 
   const tripTable = TRIP_TABLE[sa];
-  const [veh, drv, cont, tripsRes, ratesRes, manualRev, fuelRes, mileRes, sparesRes, tyresRes, allVeh] = await Promise.all([
+  const [veh, drv, cont, tripsRes, ratesRes, manualRev, fuelRes, sparesRes, tyresRes, allVeh] = await Promise.all([
     supabase.from('vehicles').select('id').eq('sub_account', sa).eq('status', 'active'),
     supabase.from('drivers').select('id').eq('sub_account', sa).eq('status', 'active'),
     supabase.from('sub_account_containers').select('id, vehicle_id').eq('sub_account', sa).eq('status', 'active'),
@@ -79,12 +79,11 @@ export async function loadDashboardRaw(
     sa === 'mcl' ? supabase.from('mcl_rates').select('*').eq('sub_account', 'mcl') : Promise.resolve({ data: [] as any[], error: null }),
     supabase.from('truck_revenue').select('vehicle_id, period, amount').eq('sub_account', sa).gte('period', start).lte('period', end),
     pagedAll(() => supabase.from('sub_account_fuel').select('vehicle_id, driver_id, total_cost').eq('sub_account', sa).gte('refuel_date', start).lte('refuel_date', end).order('id')),
-    pagedAll(() => supabase.from('driver_mileage').select('vehicle_id, driver_id, km_covered').eq('sub_account', sa).gte('entry_date', start).lte('entry_date', end).order('id')),
     pagedAll(() => supabase.from('spare_parts_v2').select('id, unit_cost, status, current_truck_id, installed_date, purchase_date, created_at').eq('sub_account', sa).order('id')),
     pagedAll(() => supabase.from('tyre_costs_v').select('id, unit_cost, current_truck_id, fitted_date').eq('sub_account', sa).gte('fitted_date', start).lte('fitted_date', end).order('id')),
     supabase.from('vehicles').select('id, plate_number').eq('sub_account', sa),
   ]);
-  // Company cars are left out of revenue / trips / maintenance / mileage; their FUEL still counts
+  // Company cars are left out of revenue / trips / maintenance / distance; their FUEL still counts
   const cc = companyCarIds((allVeh as any).data);
 
   note('vehicles', (veh as any).error?.message);
@@ -93,18 +92,19 @@ export async function loadDashboardRaw(
   note('rates', (ratesRes as any).error?.message);
   note('revenue', (manualRev as any).error?.message);
   note('fuel', fuelRes.error);
-  note('mileage', mileRes.error);
   note('spares', sparesRes.error);
   note('tyres', tyresRes.error);
 
   const rates: McRate[] = ((ratesRes as any).data || []).map((r: any) => ({ ...r, rate_per_ton: num(r.rate_per_ton), fuel_litres: num(r.fuel_litres) }));
   const trips: DashRaw['trips'] = [];
   const revenue: DashRaw['revenue'] = [];
+  const mileage: DashRaw['mileage'] = []; // distance (Tarmal only) comes from the km keyed in on each trip (Trips page)
   const autoKeys = new Set<string>();
 
   for (const t of dropCompanyRows(tripsRes.data, cc)) {
     const date = t.trip_date || t.date_loaded || t.date_delivered;
     if (!inRange(date)) continue;
+    if (sa === 'tarmal' && num(t.distance_km) > 0) mileage.push({ vehicle_id: t.vehicle_id, driver_id: t.driver_id ?? null, km: num(t.distance_km) });
     if (sa === 'mcl') {
       const weights: Record<number, number> = {};
       TRIP_NUMS.forEach(n => { weights[n] = num(t[`trip_${n}`]); });
@@ -142,7 +142,7 @@ export async function loadDashboardRaw(
     trips,
     revenue,
     fuel: fuelRes.data.map(r => ({ vehicle_id: r.vehicle_id, driver_id: r.driver_id ?? null, amount: num(r.total_cost) })),
-    mileage: dropCompanyRows(mileRes.data, cc).map(r => ({ vehicle_id: r.vehicle_id, driver_id: r.driver_id ?? null, km: num(r.km_covered) })),
+    mileage,
     maintenance,
     sparesInStore: sparesRes.data.filter(p => p.status === 'in_store').map(p => ({ vehicle_id: p.current_truck_id || null })),
     errors,
