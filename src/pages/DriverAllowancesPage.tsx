@@ -200,6 +200,12 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
   }, [selMonth]);
   const weekChoices = useMemo(() => weeksStartingIn(selMonth), [selMonth]);
   const weekEnd = days[6];
+  const isCsl = subAccount === 'csl';
+  // CSL only: "Whole month" adds up every week (Sat–Fri) that starts in the chosen month
+  const [wholeMonth, setWholeMonth] = useState(false);
+  const monthOn = isCsl && wholeMonth;
+  const rangeStart = monthOn ? weekChoices[0] : weekStart;
+  const rangeEnd = monthOn ? addDays(weekChoices[weekChoices.length - 1], 6) : weekEnd;
 
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<any[]>([]);
@@ -238,17 +244,17 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     setLoading(true);
     const [a, d, v, t, rt] = await Promise.all([
       supabase.from('driver_allowances').select('*').eq('sub_account', subAccount)
-        .gte('allowance_date', weekStart).lte('allowance_date', weekEnd).order('allowance_date', { ascending: true }),
+        .gte('allowance_date', rangeStart).lte('allowance_date', rangeEnd).order('allowance_date', { ascending: true }),
       supabase.from('drivers').select('id, name').eq('sub_account', subAccount).order('name'),
       supabase.from('vehicles').select('id, plate_number').eq('sub_account', subAccount).order('plate_number'),
       (() => {
         const src = TRIP_SOURCE[subAccount];
         if (!src) {
           return supabase.from('sub_account_trips').select('*')
-            .eq('sub_account', subAccount).gte('trip_date', weekStart).lte('trip_date', weekEnd).order('trip_date', { ascending: true });
+            .eq('sub_account', subAccount).gte('trip_date', rangeStart).lte('trip_date', rangeEnd).order('trip_date', { ascending: true });
         }
         return supabase.from(src.table).select('*')
-          .gte(src.dateField, weekStart).lte(src.dateField, weekEnd).order(src.dateField, { ascending: true });
+          .gte(src.dateField, rangeStart).lte(src.dateField, rangeEnd).order(src.dateField, { ascending: true });
       })(),
       supabase.from('allowance_rates').select('*').eq('sub_account', subAccount).order('created_at', { ascending: true }),
     ]);
@@ -266,7 +272,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     let allowRows: any[] = a.data || [];
 
     // Allowances are calculated automatically: every trip with a driver that has no allowance yet gets one from the saved rates.
-    if (!rt.error && !syncing.current) {
+    if (!isCsl && !rt.error && !syncing.current) {
       syncing.current = true;
       try {
         const plate = Object.fromEntries((v.data || []).map((x: any) => [x.id, x.plate_number]));
@@ -275,7 +281,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
         setUnpriced(res.unpriced); setUnpricedList(res.unpricedList);
         if (res.created > 0) {
           const re = await supabase.from('driver_allowances').select('*').eq('sub_account', subAccount)
-            .gte('allowance_date', weekStart).lte('allowance_date', weekEnd).order('allowance_date', { ascending: true });
+            .gte('allowance_date', rangeStart).lte('allowance_date', rangeEnd).order('allowance_date', { ascending: true });
           if (!re.error) allowRows = re.data || allowRows;
         }
       } catch (e: any) {
@@ -284,7 +290,7 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     }
     setRows(allowRows); setDrivers(d.data || []); setVehicles(v.data || []); setTrips(tripRows);
     setLoading(false);
-  }, [subAccount, weekStart, weekEnd, toast, who]);
+  }, [subAccount, rangeStart, rangeEnd, toast, who, isCsl]);
   useEffect(() => { load(); }, [load]);
 
   const dName = useMemo(() => Object.fromEntries(drivers.map(d => [d.id, d.name])), [drivers]);
@@ -530,6 +536,61 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     URL.revokeObjectURL(url);
   };
 
+  // CSL: one typed-in total per driver per week (week view). Month view only adds the weeks up.
+  const cslRows = useMemo(() => {
+    let list = drivers.filter(d => driverF === 'all' || d.id === driverF).map(d => ({ id: d.id as string, name: d.name as string }));
+    if (grid['none']) list = [...list, { id: 'none', name: 'Unassigned driver' }];
+    if (monthOn) list = list.filter(d => grid[d.id]);
+    return list.map(d => ({ ...d, total: driverTotal(d.id) }));
+  }, [drivers, driverF, grid, monthOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [savingDriver, setSavingDriver] = useState('');
+  useEffect(() => { setDrafts({}); }, [rows, weekStart, monthOn]);
+  const saveWeekTotal = async (driverId: string) => {
+    const raw = (drafts[driverId] ?? '').trim();
+    const val = raw === '' ? 0 : Number(raw.replace(/,/g, ''));
+    if (!Number.isFinite(val) || val < 0) { toast('Enter a valid amount', 'error'); return; }
+    if (val === driverTotal(driverId)) { setDrafts(d => { const n = { ...d }; delete n[driverId]; return n; }); return; }
+    const existing = rows.filter(r => r.driver_id === driverId);
+    if (existing.length > 1 && !confirm(`This driver already has ${existing.length} separate entries this week. They will be replaced by the single total you typed. Continue?`)) {
+      setDrafts(d => { const n = { ...d }; delete n[driverId]; return n; }); return;
+    }
+    setSavingDriver(driverId);
+    try {
+      // add the new total first, then remove the old entries, so nothing is lost if something fails
+      if (val > 0) {
+        const ins = await supabase.from('driver_allowances').insert({
+          sub_account: subAccount, allowance_date: weekStart, driver_id: driverId, vehicle_id: null, trip_id: null,
+          trip_ref: 'Weekly total', amount: val, notes: 'Weekly total (keyed in)', entered_by: who,
+        });
+        if (ins.error) throw ins.error;
+      }
+      if (existing.length) {
+        const del = await supabase.from('driver_allowances').delete().in('id', existing.map(r => r.id));
+        if (del.error) throw del.error;
+      }
+      toast(val > 0 ? 'Total saved' : 'Total cleared');
+      await load();
+    } catch (e: any) { toast(e?.message || 'Could not save the total', 'error'); }
+    finally { setSavingDriver(''); }
+  };
+  const periodLabel = monthOn ? monthName(selMonth) : `${dayShort(weekStart)} – ${fmtDate(weekEnd)}`;
+  const exportCslCsv = () => {
+    const lines = [['Driver', 'Total to be paid (KES)'], ...cslRows.map(r => [r.name, r.total]), ['TOTAL', weekTotal]];
+    const csv = lines.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = monthOn ? `driver-allowances_csl_${selMonth}.csv` : `driver-allowances_csl_${weekStart}_to_${weekEnd}.csv`; a.click();
+    URL.revokeObjectURL(url);
+  };
+  const stepPeriod = (dir: number) => {
+    if (!monthOn) return setWeekStart(addDays(weekStart, 7 * dir));
+    const [y, m] = selMonth.split('-').map(Number);
+    const nm = new Date(y, m - 1 + dir, 1);
+    const w = weeksStartingIn(`${nm.getFullYear()}-${pad(nm.getMonth() + 1)}`);
+    if (w.length) setWeekStart(w[0]);
+  };
+
   const isThisWeek = weekStart === weekStartOf(todayStr());
   const today = todayStr();
 
@@ -538,28 +599,28 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl text-white" style={{ background: portalColor }}><Wallet className="h-6 w-6" /></div>
-          <div><h2 className="text-lg font-bold text-slate-800">Driver Allowances</h2><p className="text-sm text-slate-500">Allowance per trip is set once under Allowance rates and calculated from the trips · week runs Saturday to Friday</p></div>
+          <div><h2 className="text-lg font-bold text-slate-800">Driver Allowances</h2><p className="text-sm text-slate-500">{isCsl ? 'Key in the total to be paid to each driver for the week · week runs Saturday to Friday' : 'Allowance per trip is set once under Allowance rates and calculated from the trips · week runs Saturday to Friday'}</p></div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={openRates} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          {!isCsl && <button onClick={openRates} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <Settings2 className="h-4 w-4" /> Allowance rates
-          </button>
-          <button onClick={() => recalcWeek()} disabled={generating} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          </button>}
+          {!isCsl && <button onClick={() => recalcWeek()} disabled={generating} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <Zap className="h-4 w-4" /> {generating ? 'Working...' : 'Recalculate week'}
+          </button>}
+          <button onClick={isCsl ? exportCslCsv : exportCsv} disabled={visible.length === 0} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            <Download className="h-4 w-4" /> {monthOn ? 'Export month' : 'Export week'}
           </button>
-          <button onClick={exportCsv} disabled={visible.length === 0} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-            <Download className="h-4 w-4" /> Export week
-          </button>
-          <button onClick={() => setIsBulkOpen(true)} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          {!isCsl && <button onClick={() => setIsBulkOpen(true)} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <Upload className="h-4 w-4" /> Bulk Import
-          </button>
-          <button onClick={() => openAdd()} className="flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white" style={{ background: portalColor }}>
+          </button>}
+          {!isCsl && <button onClick={() => openAdd()} className="flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white" style={{ background: portalColor }}>
             <Plus className="h-4 w-4" /> Add Allowance
-          </button>
+          </button>}
         </div>
       </div>
 
-      {ratesError ? (
+      {isCsl ? null : ratesError ? (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           The allowance rates table is not set up yet ({ratesError}). Run the <b>allowance_rates</b> SQL migration in Supabase, then refresh.
         </div>
@@ -583,13 +644,13 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
       {/* Week navigator */}
       <div className="flex flex-col lg:flex-row lg:items-end gap-3">
         <div className="flex items-center gap-2">
-          <button onClick={() => setWeekStart(addDays(weekStart, -7))} className="rounded-lg border border-slate-300 bg-white p-2 hover:bg-slate-50" aria-label="Previous week"><ChevronLeft className="h-4 w-4" /></button>
+          <button onClick={() => stepPeriod(-1)} className="rounded-lg border border-slate-300 bg-white p-2 hover:bg-slate-50" aria-label="Previous"><ChevronLeft className="h-4 w-4" /></button>
           <div className="min-w-[230px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-center">
-            <p className="text-sm font-bold text-slate-800">{dayShort(weekStart)} – {fmtDate(weekEnd)}</p>
-            <p className="text-[11px] text-slate-400">Saturday to Friday{isThisWeek ? ' · this week' : ''}</p>
+            <p className="text-sm font-bold text-slate-800">{periodLabel}</p>
+            <p className="text-[11px] text-slate-400">{monthOn ? `${dayShort(rangeStart)} – ${dayShort(rangeEnd)} · whole month` : `Saturday to Friday${isThisWeek ? ' · this week' : ''}`}</p>
           </div>
-          <button onClick={() => setWeekStart(addDays(weekStart, 7))} className="rounded-lg border border-slate-300 bg-white p-2 hover:bg-slate-50" aria-label="Next week"><ChevronRight className="h-4 w-4" /></button>
-          {!isThisWeek && <button onClick={() => setWeekStart(weekStartOf(todayStr()))} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">This week</button>}
+          <button onClick={() => stepPeriod(1)} className="rounded-lg border border-slate-300 bg-white p-2 hover:bg-slate-50" aria-label="Next"><ChevronRight className="h-4 w-4" /></button>
+          {!isThisWeek && <button onClick={() => { setWholeMonth(false); setWeekStart(weekStartOf(todayStr())); }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">This week</button>}
         </div>
         <div className="grid grid-cols-2 lg:flex lg:flex-1 gap-2 lg:justify-end">
           <div><label className={labelCls}>Month</label>
@@ -597,25 +658,69 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
               {monthChoices.map(m => <option key={m} value={m}>{monthName(m)}</option>)}
             </select></div>
           <div><label className={labelCls}>Week</label>
-            <select value={weekStart} onChange={e => setWeekStart(e.target.value)} className={inputCls}>
+            <select value={monthOn ? 'month' : weekStart}
+              onChange={e => { if (e.target.value === 'month') setWholeMonth(true); else { setWholeMonth(false); setWeekStart(e.target.value); } }} className={inputCls}>
+              {isCsl && <option value="month">Whole month</option>}
               {weekChoices.map((w, i) => <option key={w} value={w}>{`Week ${i + 1} · ${dayShort(w)} – ${dayShort(addDays(w, 6))}`}</option>)}
             </select></div>
-          <div><label className={labelCls}>Jump to date</label><input type="date" value="" onChange={e => e.target.value && setWeekStart(weekStartOf(e.target.value))} className={inputCls} /></div>
+          {!isCsl && <div><label className={labelCls}>Jump to date</label><input type="date" value="" onChange={e => e.target.value && setWeekStart(weekStartOf(e.target.value))} className={inputCls} /></div>}
           <div><label className={labelCls}>Driver</label>
             <select value={driverF} onChange={e => setDriverF(e.target.value)} className={inputCls}><option value="all">All drivers</option>{drivers.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
-          <div><label className={labelCls}>Truck</label>
-            <select value={truckF} onChange={e => setTruckF(e.target.value)} className={inputCls}><option value="all">All trucks</option>{vehicles.map(v => <option key={v.id} value={v.id}>{v.plate_number}</option>)}</select></div>
-          <label className="flex items-end gap-2 pb-2 text-xs font-semibold text-slate-600"><input type="checkbox" checked={onlyPaid} onChange={e => setOnlyPaid(e.target.checked)} /> Only drivers with allowances</label>
+          {!isCsl && <div><label className={labelCls}>Truck</label>
+            <select value={truckF} onChange={e => setTruckF(e.target.value)} className={inputCls}><option value="all">All trucks</option>{vehicles.map(v => <option key={v.id} value={v.id}>{v.plate_number}</option>)}</select></div>}
+          {!isCsl && <label className="flex items-end gap-2 pb-2 text-xs font-semibold text-slate-600"><input type="checkbox" checked={onlyPaid} onChange={e => setOnlyPaid(e.target.checked)} /> Only drivers with allowances</label>}
         </div>
       </div>
 
+      {isCsl ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="card p-4"><p className="text-xs font-semibold text-slate-500">{monthOn ? 'Month total to be paid' : 'Week total to be paid'}</p><p className="text-2xl font-bold text-slate-800">{kesFull(weekTotal)}</p></div>
+          <div className="card p-4"><p className="text-xs font-semibold text-slate-500">Drivers to be paid</p><p className="text-2xl font-bold text-slate-800">{driversPaid}</p></div>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="card p-4"><p className="text-xs font-semibold text-slate-500">Week total</p><p className="text-2xl font-bold text-slate-800">{kesFull(weekTotal)}</p></div>
         <div className="card p-4"><p className="text-xs font-semibold text-slate-500">Drivers paid</p><p className="text-2xl font-bold text-slate-800">{driversPaid}</p></div>
         <div className="card p-4"><p className="text-xs font-semibold text-slate-500">Entries</p><p className="text-2xl font-bold text-slate-800">{visible.length}</p></div>
       </div>
+      )}
 
-      {loading ? <LoadingSpinner message="Loading allowances..." /> : (
+      {loading ? <LoadingSpinner message="Loading allowances..." /> : isCsl ? (
+        cslRows.length === 0 ? (
+          <div className="card"><EmptyState icon={<Wallet className="h-8 w-8" />} title={monthOn ? 'No totals keyed in this month' : 'No drivers yet'} message={monthOn ? 'Pick a week to key in the totals.' : 'Add drivers on the Drivers page first.'} /></div>
+        ) : (
+          <div className="card table-wrapper overflow-x-auto">
+            <table className="data-table">
+              <thead><tr><th>Driver</th><th className="text-right">Total to be paid (KES)</th></tr></thead>
+              <tbody>
+                {cslRows.map(r => (
+                  <tr key={r.id}>
+                    <td className="font-medium">{r.name}</td>
+                    <td className="text-right">
+                      {monthOn || r.id === 'none' ? (
+                        <span className="font-bold text-slate-800">{kesFull(r.total)}</span>
+                      ) : (
+                        <input type="number" min="0" inputMode="numeric" placeholder="0"
+                          disabled={savingDriver === r.id}
+                          value={drafts[r.id] ?? (r.total ? String(r.total) : '')}
+                          onChange={e => setDrafts(d => ({ ...d, [r.id]: e.target.value }))}
+                          onBlur={() => { if (drafts[r.id] !== undefined) saveWeekTotal(r.id); }}
+                          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                          className="w-40 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-right text-sm font-bold text-slate-800 outline-none focus:border-slate-500 disabled:opacity-50" />
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="bg-slate-50 font-bold">
+                  <td>Total</td>
+                  <td className="text-right">{kesFull(weekTotal)}</td>
+                </tr>
+              </tbody>
+            </table>
+            {!monthOn && <p className="px-4 py-2 text-[11px] text-slate-400">Type the amount and press Enter (or click away) to save. Clear the box to remove it. To change a week later, pick that week.</p>}
+          </div>
+        )
+      ) : (
         <>
           {/* Weekly grid */}
           <div className="card table-wrapper overflow-x-auto">
