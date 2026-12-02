@@ -14,6 +14,7 @@ import { REVENUE_COLUMNS, TRUCK_COST_COLUMNS, COST_ENTRY_COLUMNS, SALARY_COLUMNS
 import { downloadTemplate, type TemplateName } from '@/lib/templates';
 import { withVat, VAT_MULTIPLIER } from '@/lib/vat';
 import { SHOW_TYRE_COST } from '@/lib/report-utils';
+import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
 import { dayTotals, parseSources, TRIP_NUMS, type McRate } from '@/lib/mclGrid';
 
 /* ------------------------------------------------------------------ */
@@ -303,6 +304,41 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `truck-profit-${fromM}_to_${toM}.csv`; a.click();
   };
 
+  // Excel / PDF export of the Truck Summary (company name + logo on the PDF)
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const buildExport = (): ExportTable => {
+    const showSub = effSub === 'all';
+    const headers = ['Truck', ...(showSub ? ['Sub-account'] : []), 'Revenue', 'Fuel', 'Spares', ...(SHOW_TYRE_COST ? ['Tyres'] : []),
+      'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other costs', 'Total cost', 'Profit'];
+    const nums = (r: any) => [r.revenue, r.fuel, r.spares, ...(SHOW_TYRE_COST ? [r.tyres] : []), r.salaries, r.insurance, r.loans, r.allowance, r.other, r.cost, r.profit];
+    const body = rows.map((r: any) => [r.plate, ...(showSub ? [subLabel(r.sub)] : []), ...nums(r)]);
+    const total = ['TOTAL', ...(showSub ? [''] : []), ...nums({ ...tot, revenue: tot.revenue || 0, fuel: tot.fuel || 0, spares: tot.spares || 0, tyres: tot.tyres || 0, salaries: tot.salaries || 0, insurance: tot.insurance || 0, loans: tot.loans || 0, allowance: tot.allowance || 0, other: tot.other || 0, cost: tot.cost || 0, profit: tot.profit || 0 })];
+    const period = fromM === toM ? monthLabel(`${fromM}-01`) : `${monthLabel(`${fromM}-01`)} to ${monthLabel(`${toM}-01`)}`;
+    const subtitleLines = [`Sub-account: ${showSub ? 'All sub-accounts' : subLabel(effSub)}   |   Period: ${period}`];
+    const filt: string[] = [];
+    if (truck !== 'all') filt.push(`Truck: ${plate[truck] || ''}`);
+    if (tdf.driver !== 'all') filt.push(`Driver: ${driverName[tdf.driver] || ''}`);
+    if (filt.length) subtitleLines.push(filt.join('   |   '));
+    const notes: string[] = [];
+    if (truck === 'all' && unallocated > 0) {
+      notes.push(`Costs not tied to a truck (overheads, financial and employment costs, unallocated salaries, allowances and spares): KES ${Math.round(unallocated).toLocaleString('en-KE')}`);
+      notes.push(`Profit after these costs: KES ${Math.round((tot.profit || 0) - unallocated).toLocaleString('en-KE')}`);
+    }
+    return {
+      fileName: `truck-profit-${fromM}_to_${toM}`, title: 'Truck Profit Summary', subtitleLines, headers, body, total,
+      firstNumCol: showSub ? 2 : 1, profitCol: headers.length - 1, notes,
+    };
+  };
+  const runExport = async (kind: 'excel' | 'pdf' | 'csv') => {
+    setExportOpen(false);
+    if (kind === 'csv') return exportCsv();
+    setExporting(true);
+    try { if (kind === 'excel') exportExcel(buildExport()); else await exportPdf(buildExport()); }
+    catch (e: any) { toast(e?.message || 'Could not export', 'error'); }
+    finally { setExporting(false); }
+  };
+
   /* ---------------- generic entry panel (financial / employment / overhead) ---------------- */
   const remove = async (table: string, id: string) => {
     if (!confirm('Delete this entry?')) return;
@@ -575,7 +611,16 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
         <>
           {view === 'summary' && (
             <div className="space-y-3">
-              <div className="flex justify-end"><button onClick={exportCsv} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700"><Download className="h-4 w-4" /> Export CSV</button></div>
+              <div className="relative flex justify-end">
+                <button onClick={() => setExportOpen(o => !o)} disabled={exporting} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 disabled:opacity-60"><Download className="h-4 w-4" /> {exporting ? 'Exporting...' : 'Export'} <ChevronDown className="h-4 w-4" /></button>
+                {exportOpen && (
+                  <div className="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+                    <button onClick={() => runExport('excel')} className="block w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">Excel (.xlsx)</button>
+                    <button onClick={() => runExport('pdf')} className="block w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">PDF</button>
+                    <button onClick={() => runExport('csv')} className="block w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">CSV</button>
+                  </div>
+                )}
+              </div>
               <Table head={['Truck', ...(effSub === 'all' ? ['Sub-account'] : []), 'Revenue', 'Fuel', 'Spares', ...(SHOW_TYRE_COST ? ['Tyres'] : []), 'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other costs', 'Total cost', 'Profit']}>
                 {rows.map((r: any) => (
                   <tr key={r.id}><td className="font-bold">{r.plate}</td>{effSub === 'all' && <td>{subLabel(r.sub)}</td>}
