@@ -16,17 +16,26 @@ import {
 
 const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`;
 
-type Period = 'this_month' | 'last_month' | 'last_3' | 'this_year' | 'all';
+type Period = 'this_month' | 'last_month' | 'last_3' | 'this_year' | 'all' | 'month' | 'custom';
 const PERIODS: { id: Period; label: string }[] = [
   { id: 'this_month', label: 'This month' },
   { id: 'last_month', label: 'Last month' },
   { id: 'last_3', label: 'Last 3 months' },
   { id: 'this_year', label: 'This year' },
   { id: 'all', label: 'All time' },
+  { id: 'month', label: 'Choose a month…' },
+  { id: 'custom', label: 'Custom dates…' },
 ];
-function periodRange(p: Period): { from: string; to: string } {
+function periodRange(p: Period, pickMonth: string, fromDay: string, toDay: string): { from: string; to: string } {
   const now = thisMonth();
   switch (p) {
+    case 'month': { const m = pickMonth || now; return { from: m, to: m }; }
+    case 'custom': {
+      // any day to any day, in the same month or across months; the order the two dates are picked in does not matter
+      if (!fromDay && !toDay) return { from: now, to: now };
+      const a = fromDay || toDay, b = toDay || fromDay;
+      return a <= b ? { from: a, to: b } : { from: b, to: a };
+    }
     case 'last_month': { const m = shiftMonth(now, -1); return { from: m, to: m }; }
     case 'last_3': return { from: shiftMonth(now, -2), to: now };
     case 'this_year': return { from: `${now.slice(0, 4)}-01`, to: now };
@@ -65,6 +74,9 @@ export function Dashboard({
 
   const f = useTruckDriverFilter(String(currentSubAccount));
   const [period, setPeriod] = useState<Period>('this_month');
+  const [pickMonth, setPickMonth] = useState(thisMonth());
+  const [fromDay, setFromDay] = useState(`${thisMonth()}-01`);
+  const [toDay, setToDay] = useState(new Date().toLocaleDateString('en-CA'));
   const [loading, setLoading] = useState(true);
   const [raws, setRaws] = useState<Partial<Record<DashSub, DashRaw>>>({});
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -76,7 +88,7 @@ export function Dashboard({
   useEffect(() => {
     const id = ++reqId.current;
     (async () => {
-      const { from, to } = periodRange(period);
+      const { from, to } = periodRange(period, pickMonth, fromDay, toDay);
       const subs: DashSub[] = isMasterView ? [...DASH_SUBS] : [currentSubAccount as DashSub];
       const results = await Promise.all(subs.map(sa => loadDashboardRaw(sa, from, to, sa === 'mcl' ? mclArea : null)));
       if (id !== reqId.current) return;
@@ -107,7 +119,7 @@ export function Dashboard({
         setAllAlerts([...vAlerts, ...dAlerts].filter(a => a.days != null && a.days <= 30).sort((a, b) => (a.days! - b.days!)));
       }
     })();
-  }, [currentSubAccount, isMasterView, mclArea, period, tick]);
+  }, [currentSubAccount, isMasterView, mclArea, period, pickMonth, fromDay, toDay, tick]);
 
   const bump = useCallback(() => setTick(t => t + 1), []);
   useEffect(() => {
@@ -144,6 +156,26 @@ export function Dashboard({
       >
         {PERIODS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
       </select>
+      {period === 'month' && (
+        <input
+          type="month" value={pickMonth} max={thisMonth()}
+          onChange={e => e.target.value && setPickMonth(e.target.value)}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-500"
+          aria-label="Month"
+        />
+      )}
+      {period === 'custom' && (
+        <>
+          <label className="flex items-center gap-1.5 text-xs text-slate-500">From
+            <input type="date" value={fromDay} onChange={e => setFromDay(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-500" aria-label="From date" />
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-slate-500">To
+            <input type="date" value={toDay} onChange={e => setToDay(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-500" aria-label="To date" />
+          </label>
+        </>
+      )}
       <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
         <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
         Live{updatedAt ? ` · updated ${updatedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}
