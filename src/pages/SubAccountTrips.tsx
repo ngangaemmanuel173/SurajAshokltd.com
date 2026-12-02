@@ -80,6 +80,7 @@ type FormState = {
   date_delivered: string;
   product: string;
   net_weight: string;
+  distance_km: string;
 };
 
 const emptyForm = (): FormState => ({
@@ -100,6 +101,7 @@ const emptyForm = (): FormState => ({
   date_delivered: new Date().toISOString().split('T')[0],
   product: '',
   net_weight: '',
+  distance_km: '',
 });
 
 export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | null; portalColor: string }) {
@@ -109,6 +111,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
   const isMCL = subAccount === 'mcl';
   const isLongDistance = subAccount === 'tarmal' || subAccount === 'pn_mashru';
   const isCSL = subAccount === 'csl';
+  const isTarmal = subAccount === 'tarmal'; // only Tarmal trips record a distance (km)
   const isPN = subAccount === 'pn_mashru'; // only PN Mashru trips carry a price (feeds Reports revenue)
   const tableName = getTableName(subAccount);
 
@@ -182,6 +185,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
       date_delivered: t.date_delivered || t.trip_date || new Date().toISOString().split('T')[0],
       product: t.product || t.item || '',
       net_weight: t.net_tallage ? String(t.net_tallage) : '',
+      distance_km: t.distance_km != null ? String(t.distance_km) : '',
     });
     setEditId(t.id);
     setModalOpen(true);
@@ -198,6 +202,13 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
       driver_id: form.driver_id || null,
       status: form.status,
     };
+
+    // Distance (km) is optional. Blank on a new trip is simply not sent; blank on an edit clears a km that was saved before.
+    if (isTarmal) {
+      const hadKm = editId ? trips.find(x => x.id === editId)?.distance_km != null : false;
+      if (form.distance_km !== '') payload.distance_km = Number(form.distance_km) || 0;
+      else if (hadKm) payload.distance_km = null;
+    }
 
     if (isCSL) {
       payload.trip_date = form.trip_date;
@@ -336,6 +347,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
                 <th>Date Loaded</th>
                 <th>Date Delivered</th>
                 <th>Days Taken</th>
+                {isTarmal && <th className="text-right">Distance (km)</th>}
                 <th>Status</th>
                 <th></th>
               </tr>
@@ -354,6 +366,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
                   <td className="text-slate-600">{t.date_loaded || '—'}</td>
                   <td className="text-slate-600">{t.date_delivered || '—'}</td>
                   <td className="font-bold text-blue-700">{t.days_taken ?? calculateDays(t.date_loaded, t.date_delivered)} days</td>
+                  {isTarmal && <td className="text-right font-semibold text-blue-700">{t.distance_km != null && Number(t.distance_km) > 0 ? Number(t.distance_km).toLocaleString() : '—'}</td>}
                   <td>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-emerald-100 text-emerald-700">
                       {t.status || 'completed'}
@@ -488,6 +501,12 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
                 <label className="label">Invoice No.</label>
                 <input type="text" className="input" value={form.invoice_no} onChange={e => setForm({ ...form, invoice_no: e.target.value })} />
               </div>
+              {isTarmal && (
+              <div>
+                <label className="label">Distance (km)</label>
+                <input type="number" min="0" step="0.1" className="input" placeholder="Optional" value={form.distance_km} onChange={e => setForm({ ...form, distance_km: e.target.value })} />
+              </div>
+              )}
               {isPN && (
               <div>
                 <label className="label">Trip Amount (KES)</label>
@@ -599,6 +618,10 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
             for (const k of ['product', 'delivery_no', 'departure_point', 'destination']) if (r[k] == null) r[k] = '';
             r.net_tallage = Number(r.net_tallage) || 0;
             r.status = r.status || 'completed';
+          }
+          if ('distance_km' in r) {
+            const km = String(r.distance_km ?? '').replace(/,/g, '').trim();
+            if (km === '') delete r.distance_km; else r.distance_km = Number(km) || 0;
           }
           if (isPN && 'trip_amount' in r) r.trip_amount = String(r.trip_amount ?? '').trim() === '' ? null : Number(String(r.trip_amount).replace(/,/g, '')) || 0;
           return r;
