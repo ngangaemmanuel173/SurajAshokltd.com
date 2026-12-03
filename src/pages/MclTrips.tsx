@@ -255,14 +255,16 @@ export function MclTrips({ portalColor }: { portalColor: string }) {
   const driverName = (id: string) => drivers.find(d => d.id === id)?.name || 'No driver';
 
   // default route of a trip = the route of its material source (M -> MCL MINES to CRUSHER)
-  const defFrom = (l: Line) => rateFor(rates, l.src || 'M', l.date)?.name || 'From';
-  const defTo = (l: Line) => rateFor(rates, l.src || 'M', l.date)?.destination || 'To';
+  // "TEZZO MINES" is shown as just "TEZZO" everywhere in the place lists
+  const tidyPlace = (p?: string | null) => (p && p.trim().toUpperCase() === 'TEZZO MINES' ? 'TEZZO' : p || '');
+  const defFrom = (l: Line) => tidyPlace(rateFor(rates, l.src || 'M', l.date)?.name) || 'From';
+  const defTo = (l: Line) => tidyPlace(rateFor(rates, l.src || 'M', l.date)?.destination) || 'To';
 
   // places used before, offered as suggestions while typing
   const placeSuggestions = useMemo(() => {
     const set = new Set<string>();
-    rates.forEach(r => { if (r.name) set.add(r.name); if (r.destination) set.add(r.destination); });
-    lines.forEach(l => { if (l.from) set.add(l.from); if (l.to) set.add(l.to); });
+    rates.forEach(r => { if (r.name) set.add(tidyPlace(r.name)); if (r.destination) set.add(tidyPlace(r.destination)); });
+    lines.forEach(l => { if (l.from) set.add(tidyPlace(l.from)); if (l.to) set.add(tidyPlace(l.to)); });
     return Array.from(set).sort();
   }, [rates, lines]);
 
