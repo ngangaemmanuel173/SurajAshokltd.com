@@ -48,8 +48,9 @@ export function rowTrips(t: any): (McTrip & { slot: number })[] {
 /** The DB payload for one trip (used for both insert and update, so trip_2..13 are always cleared). */
 export function tripPayload(t: McTrip, rates: McRate[]) {
   const r = rateFor(rates, t.source || 'M', t.trip_date);
-  const from = t.from.trim() || r?.name || '';
-  const to = t.to.trim() || r?.destination || '';
+  const tidy = (p: string) => (p.trim().toUpperCase() === 'TEZZO MINES' ? 'TEZZO' : p);
+  const from = tidy(t.from.trim() || r?.name || '');
+  const to = tidy(t.to.trim() || r?.destination || '');
   const payload: any = {
     vehicle_id: t.vehicle_id,
     driver_id: t.driver_id || null,
