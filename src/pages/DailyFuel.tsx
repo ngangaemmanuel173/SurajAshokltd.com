@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { Modal } from '@/components/Modal';
 import { LoadingSpinner } from '@/components/Shared';
 import { useToast } from '@/components/Toast';
+import { TripRefuel } from '@/components/TripRefuel';
 import { parseFuelWorkbook, downloadFuelTemplate, ParsedFuelRow, FuelType } from '@/lib/dailyFuelImport';
 
 /**
@@ -30,7 +31,7 @@ const DEFAULT_PRICE: Record<FuelType, string> = { diesel: '214', petrol: '' };
 
 interface Rec { id: string; vehicle_id: string | null; refuel_date: string; actual_litres: number | null; cost_per_litre: number | null; total_cost: number | null; fuel_type: FuelType | null; notes: string | null }
 
-export function DailyFuel({ portalColor }: { portalColor: string }) {
+export function DailyFuel({ portalColor, showTripRefuel = false }: { portalColor: string; showTripRefuel?: boolean }) {
   const { showToast } = useToast();
   const { profile } = useAuth();
   const subAccount = activeSubAccount(profile?.sub_account, 'master');
@@ -372,6 +373,7 @@ export function DailyFuel({ portalColor }: { portalColor: string }) {
               <Save className="h-4 w-4" /> {saving ? 'Saving...' : 'Save day'}
             </button>
           </div>
+          {showTripRefuel && <TripRefuel date={date} vehicles={vehicles} subAccount={subAccount} portalColor={portalColor} />}
         </div>
       ) : view === 'sheet' ? (
         <div className="card p-4 space-y-4">
