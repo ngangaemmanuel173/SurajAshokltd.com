@@ -5,7 +5,7 @@
  *
  * To add or remove a company car, just edit this list (spaces and O/0 mix-ups are ignored).
  */
-export const COMPANY_CAR_PLATES = ['KDW 649', 'KDW 036W', 'KDW 093W', 'KCW 065W'];
+export const COMPANY_CAR_PLATES = ['KDW 649W', 'KDW 036B', 'KDW 093B', 'KCW 065W'];
 
 // "KDW 036W" / "kdw036w" / "KDW O36W" all become "KDW036W" (letters first, then the O in the number part read as 0)
 const normPlate = (s: unknown): string => {
