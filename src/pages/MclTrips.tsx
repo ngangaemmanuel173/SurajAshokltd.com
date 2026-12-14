@@ -442,7 +442,7 @@ export function MclTrips({ portalColor }: { portalColor: string }) {
                         </td>
                         <td className="px-1">
                           <select
-                            className="w-14 border border-slate-300 rounded px-0.5 py-1 text-[11px] bg-white"
+                            className="w-16 border border-slate-300 rounded px-0.5 py-1 text-[11px] bg-white"
                             value={l.src || 'M'} disabled={l.removed}
                             onChange={e => patch(l.key, { src: e.target.value })}
                           >
