@@ -2,7 +2,7 @@
 // Mirrors the formulas in the MCL workbook (one sheet per truck).
 
 export const TRIP_NUMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const;
-export const SOURCE_CODES = ['M', 'G', 'N', 'R', 'S', 'T'] as const;
+export const SOURCE_CODES = ['M', 'G', 'N', 'R', 'S', 'T', 'SSP'] as const;
 
 export type McRate = {
   id?: string;
@@ -68,7 +68,7 @@ export function priceFor(prices: McFuelPrice[], date: string): number {
 export function parseSources(notes?: string | null): Record<number, string> {
   const out: Record<number, string> = {};
   if (!notes) return out;
-  const re = /Trip(\d+)=([A-Za-z])/g;
+  const re = /Trip(\d+)=([A-Za-z]+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(notes)) !== null) out[Number(m[1])] = m[2].toUpperCase();
   return out;
@@ -76,7 +76,7 @@ export function parseSources(notes?: string | null): Record<number, string> {
 
 export function freeNotes(notes?: string | null): string {
   if (!notes) return '';
-  return notes.replace(/Trip\d+=[A-Za-z];?\s*/g, '').trim();
+  return notes.replace(/Trip\d+=[A-Za-z]+;?\s*/g, '').trim();
 }
 
 export function buildNotes(weights: Record<number, number>, sources: Record<number, string>, free: string): string {
