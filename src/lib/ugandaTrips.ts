@@ -166,3 +166,75 @@ export function summarise(rows: UgandaTripRow[], keyOf: (r: UgandaTripRow) => st
 export function grandTotal(rows: UgandaTripRow[]): UgandaSummary {
   return summarise(rows, () => 'TOTAL')[0] || emptySummary('TOTAL');
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Bulk import (Uganda trips)                                          */
+/* ------------------------------------------------------------------ */
+
+const isIsoDay = (iso: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;
+};
+
+const isBlank = (v: unknown) => v === undefined || v === null || String(v).trim() === '';
+
+/** A money / number cell: blank -> null, "6,000" -> 6000, text that is not a number -> an error naming the column. */
+function numberCell(v: unknown, name: string): number | null {
+  if (isBlank(v)) return null;
+  const n = Number(String(v).replace(/,/g, '').trim());
+  if (!Number.isFinite(n)) throw new Error(`${name} "${v}" is not a number`);
+  return n;
+}
+
+/**
+ * Cleans one imported row (after truck_plate / driver_name were turned into vehicle_id / driver_id)
+ * into the values a Uganda trip is saved with. Throws an Error naming the problem, which the import
+ * window shows against that row.
+ */
+export function prepareUgandaImportRow(rec: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { ...rec };
+
+  const day = (v: unknown, name: string, required: boolean): string | null => {
+    if (isBlank(v)) { if (required) throw new Error(`${name} is required`); return null; }
+    const s = String(v).trim().slice(0, 10);
+    if (!isIsoDay(s)) throw new Error(`${name} "${v}" is not a valid date (use yyyy-mm-dd, e.g. 2026-12-01)`);
+    return s;
+  };
+  const loaded = day(out.date_loaded, 'date_loaded', true) as string;
+  const delivered = day(out.date_delivered, 'date_delivered', false);
+  if (delivered && delivered < loaded) throw new Error(`date_delivered ${delivered} is before date_loaded ${loaded}`);
+
+  if (!out.vehicle_id) throw new Error('truck_plate is required for a Uganda trip');
+
+  const typed = String(out.destination ?? '').trim();
+  if (!typed) throw new Error(`destination is required (${UGANDA_DESTINATIONS.join(', ')})`);
+  const dest = UGANDA_DESTINATIONS.find(d => d.toLowerCase() === typed.toLowerCase());
+  if (!dest) throw new Error(`destination "${typed}" is not a Uganda destination (${UGANDA_DESTINATIONS.join(', ')}). Check the spelling, or ask for a new destination to be added.`);
+
+  out.region = 'uganda';
+  out.destination = dest;
+  out.trip_date = loaded;
+  out.date_loaded = loaded;
+  out.date_delivered = delivered;
+  out.days_taken = delivered ? daysBetween(loaded, delivered) : null;
+  out.status = delivered ? 'completed' : 'in_transit';
+  for (const k of ['product', 'delivery_no', 'departure_point']) if (isBlank(out[k])) out[k] = '';
+  out.net_tallage = numberCell(out.net_tallage, 'net_tallage') ?? 0;
+  out.rate_per_ton = numberCell(out.rate_per_ton, 'rate_per_ton');
+  out.driver_allowance = numberCell(out.driver_allowance, 'driver_allowance');
+  out.border_costs = numberCell(out.border_costs, 'border_costs');
+  out.other_trip_costs = numberCell(out.other_trip_costs, 'other_trip_costs');
+  return out;
+}
+
+/** Used when a file row matches a trip that is already saved: keeps status and days in step with date_delivered. */
+export function ugandaMergeDerive(merged: Record<string, any>): Record<string, any> {
+  const delivered = merged.date_delivered ? String(merged.date_delivered).slice(0, 10) : null;
+  const loaded = String(merged.date_loaded || merged.trip_date || '').slice(0, 10);
+  return {
+    status: delivered ? 'completed' : 'in_transit',
+    days_taken: delivered && loaded ? daysBetween(loaded, delivered) : null,
+  };
+}
