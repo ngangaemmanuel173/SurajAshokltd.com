@@ -87,6 +87,8 @@ type FormState = {
   driver_allowance: string;
   border_costs: string;
   other_trip_costs: string;
+  fuel_litres: string;
+  fuel_cost: string;
 };
 
 const emptyForm = (): FormState => ({
@@ -112,6 +114,8 @@ const emptyForm = (): FormState => ({
   driver_allowance: '',
   border_costs: '',
   other_trip_costs: '',
+  fuel_litres: '',
+  fuel_cost: '',
 });
 
 export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | null; portalColor: string }) {
@@ -201,6 +205,8 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
       driver_allowance: t.driver_allowance != null ? String(t.driver_allowance) : '',
       border_costs: t.border_costs != null ? String(t.border_costs) : '',
       other_trip_costs: t.other_trip_costs != null ? String(t.other_trip_costs) : '',
+      fuel_litres: t.fuel_litres != null ? String(t.fuel_litres) : '',
+      fuel_cost: t.fuel_cost != null ? String(t.fuel_cost) : '',
     });
     // a Uganda trip that is still on the road has no delivered date
     if (t.region === 'uganda' && !t.date_delivered) setForm(f => ({ ...f, date_delivered: '' }));
@@ -249,10 +255,12 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
         payload.driver_allowance = money(form.driver_allowance);
         payload.border_costs = money(form.border_costs);
         payload.other_trip_costs = money(form.other_trip_costs);
+        payload.fuel_litres = money(form.fuel_litres);
+        payload.fuel_cost = money(form.fuel_cost);
       } else {
         // switching a trip back to local clears the Uganda-only fields
         payload.date_loaded = null; payload.date_delivered = null; payload.days_taken = null;
-        payload.driver_allowance = null; payload.border_costs = null; payload.other_trip_costs = null;
+        payload.driver_allowance = null; payload.border_costs = null; payload.other_trip_costs = null; payload.fuel_litres = null; payload.fuel_cost = null;
       }
     } else if (isLongDistance) {
       payload.departure_point = form.from_location;
@@ -568,6 +576,17 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
                     <label className="label">Other trip costs (KES)</label>
                     <input type="number" min="0" step="0.01" className="input" placeholder="Tolls, loading, etc." value={form.other_trip_costs} onChange={e => setForm({ ...form, other_trip_costs: e.target.value })} />
                   </div>
+                  <div>
+                    <label className="label">Fuel used on the trip (litres)</label>
+                    <input type="number" min="0" step="0.01" className="input" placeholder="Total litres, add when the truck is back" value={form.fuel_litres} onChange={e => setForm({ ...form, fuel_litres: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="label">Fuel cost for the trip (KES)</label>
+                    <input type="number" min="0" step="0.01" className="input" placeholder="Total fuel cost" value={form.fuel_cost} onChange={e => setForm({ ...form, fuel_cost: e.target.value })} />
+                  </div>
+                  <div className="sm:col-span-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+                    Enter the trip's fuel here, once. Do not also enter it on the Fuel page, or it will be counted twice.
+                  </div>
                 </>
               )}
             </div>
@@ -752,7 +771,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
           portalColor={portalColor}
           subAccount={subAccount}
           sampleColumns={UGANDA_TRIP_COLUMNS}
-          sampleRow={['2026-12-01', '2026-12-06', vehicles[0]?.plate_number || 'KXX 000X', drivers[0]?.name || 'Driver Name', 'Beams', '83202/335', 'Mombasa Cement Ltd (MICD)', 'Tororo', '27.5', '6000', '4000', '500']}
+          sampleRow={['2026-12-01', '2026-12-06', vehicles[0]?.plate_number || 'KXX 000X', drivers[0]?.name || 'Driver Name', 'Beams', '83202/335', 'Mombasa Cement Ltd (MICD)', 'Tororo', '27.5', '6000', '4000', '500', '850', '165000']}
           transformRecord={rec => prepareUgandaImportRow(resolveNamesToIds(rec, vehicles, drivers))}
           // A row for a trip that is already saved (same truck, date loaded and delivery no.) turns it into a Uganda trip and fills in what is blank
           planRecord={(rec, earlier) => planTripMerge(tableName, rec, earlier, { override: ['region'], derive: ugandaMergeDerive })}
