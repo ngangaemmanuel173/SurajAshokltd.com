@@ -137,6 +137,8 @@ export function getTabsForPortal(slug: SubAccount, role?: string | null): TabCon
       { id: 'vehicles', label: 'Trucks / Vehicles', icon: 'Truck' },
       { id: 'containers', label: 'Containers', icon: 'Package' },
       { id: 'compliance', label: 'Compliance', icon: 'ShieldCheck' },
+      // CSL Operations enters the Uganda trips, so it also sees the Uganda Trips report
+      ...(slug === 'csl' ? [{ id: 'uganda-trips' as TabId, label: 'Uganda Trips', icon: 'Globe' }] : []),
     ];
   }
   if (slug === 'master') {
