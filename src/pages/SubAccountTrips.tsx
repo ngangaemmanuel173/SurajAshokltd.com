@@ -554,7 +554,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
               {form.region === 'uganda' && (
                 <>
                   <div className="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-600">
-                    Revenue for Uganda trips is entered by Sales &amp; Reports on the Revenue tab (one figure per truck per month), not here.
+                    Revenue for Uganda trips is entered by Sales &amp; Reports on the Revenue tab (Revenue for: Uganda trips, per truck and month), not here.
                   </div>
                   <div>
                     <label className="label">Driver allowance (KES)</label>
