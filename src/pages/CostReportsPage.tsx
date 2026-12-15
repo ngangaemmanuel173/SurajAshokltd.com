@@ -16,6 +16,7 @@ import { withVat, VAT_MULTIPLIER } from '@/lib/vat';
 import { SHOW_TYRE_COST } from '@/lib/report-utils';
 import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
 import { dayTotals, parseSources, TRIP_NUMS, type McRate } from '@/lib/mclGrid';
+import { allocateFuel } from '@/lib/ugandaTrips';
 
 /* ------------------------------------------------------------------ */
 /* Reports & Costs                                                     */
@@ -118,7 +119,10 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
   const [toM, setToM] = useState(thisMonth());
   const [truck, setTruck] = useState('all');
   const [loading, setLoading] = useState(true);
-  const [d, setD] = useState<any>({ vehicles: [], drivers: [], fuel: [], hist: [], parts: [], tyres: [], revenue: [], longTrips: [], mclTrips: [], mclRates: [], revenueEntries: [], costs: [], salaries: [], truckCosts: [], allowances: [] });
+  const [d, setD] = useState<any>({ vehicles: [], drivers: [], fuel: [], hist: [], parts: [], tyres: [], revenue: [], longTrips: [], mclTrips: [], mclRates: [], revenueEntries: [], costs: [], salaries: [], truckCosts: [], allowances: [], ugRevenue: [], ugTrips: [] });
+  // which trips the Truck Summary (screen and exports) covers: CSL local runs, CSL Uganda runs, or both
+  const [tripScope, setTripScope] = useState<'both' | 'local' | 'uganda'>('both');
+  const [revType, setRevType] = useState<'local' | 'uganda'>('local');
 
   const effSub = lockedSubAccount ?? sub;
   const tdf = useTruckDriverFilter(effSub);
@@ -159,11 +163,16 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     // Driver allowance in the reports now comes ONLY from the Insurance, Loans & Allowance tab (truck_costs.driver_allowance)
     const mclRatesRes = await supabase.from('mcl_rates').select('*');
     const mclRates = (mclRatesRes.data || []).map((r: any) => ({ ...r, rate_per_ton: Number(r.rate_per_ton), fuel_litres: Number(r.fuel_litres) }));
+    // CSL Uganda: revenue typed on the Revenue tab (own table) and the Uganda trips with their trip costs. Empty if the migration has not run yet.
+    const ugRev = await supabase.from('uganda_truck_revenue').select('*').gte('period', start).lte('period', end).order('created_at', { ascending: false });
+    const ugTr = await supabase.from('csl_trips').select('id, vehicle_id, trip_date, date_loaded, date_delivered, driver_allowance, border_costs, other_trip_costs')
+      .eq('region', 'uganda').gte('date_loaded', start).lte('date_loaded', end).range(0, 4999);
     const firstErr = [veh, fuel, hist, parts, tyres, rev, costs, sal, tcs].find((r: any) => r.error) as any;
     if (firstErr) toast(`Some data could not load: ${firstErr.error.message}`, 'error');
     setD({
       vehicles: veh.data || [], drivers: drv.data || [], fuel: fuel.data || [], hist: hist.data || [], parts: parts.data || [], mclTrips, longTrips, mclRates,
       tyres: tyres.data || [], revenue: rev.data || [], revenueEntries: revEnt.data || [], costs: costs.data || [], salaries: sal.data || [], truckCosts: tcs.data || [], allowances: [],
+      ugRevenue: ugRev.error ? [] : (ugRev.data || []), ugTrips: ugTr.error ? [] : (ugTr.data || []),
     });
     setLoading(false);
   }, [effSub, fromM, toM, toast]);
@@ -223,6 +232,21 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
 
   const salariesF = useMemo(() => (tdf.driver === 'all' ? d.salaries : d.salaries.filter((x: any) => x.driver_id === tdf.driver)), [d.salaries, tdf.driver]);
 
+  // CSL Uganda per truck: revenue (Revenue tab, Uganda type) and trip costs (fuel in the trip window, allowance, border, other)
+  const ugByTruck = useMemo(() => {
+    const o: Record<string, { revenue: number; fuel: number; allowance: number; border: number; other: number; trips: number }> = {};
+    const get = (id: string) => (o[id] ||= { revenue: 0, fuel: 0, allowance: 0, border: 0, other: 0, trips: 0 });
+    for (const r of d.ugRevenue) if (r.vehicle_id) get(r.vehicle_id).revenue += Number(r.amount || 0);
+    const fuelByTrip = allocateFuel(d.ugTrips, d.fuel as any[], new Date().toLocaleDateString('en-CA'));
+    for (const t of d.ugTrips) {
+      if (!t.vehicle_id) continue;
+      const x = get(t.vehicle_id);
+      x.trips += 1; x.allowance += Number(t.driver_allowance || 0); x.border += Number(t.border_costs || 0); x.other += Number(t.other_trip_costs || 0);
+      x.fuel += fuelByTrip.get(t.id)?.cost || 0;
+    }
+    return o;
+  }, [d.ugRevenue, d.ugTrips, d.fuel]);
+
   const rows = useMemo(() => {
     const trucks = reportVehicles.filter((v: any) => (truck === 'all' || v.id === truck) && tdf.okRow(v.id, null));
     const sum = (arr: any[], key: string, id: string, f: string) => arr.filter(x => x[key] === id).reduce((a, x) => a + Number(x[f] || 0), 0);
@@ -230,32 +254,41 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
       // trucks with MCL trip-sheet revenue use it automatically; others use the Revenue tab entries
       // per month: trip revenue (MCL / PN Mashru) when the truck has any, otherwise that month's manual revenue
       const manualMonths = d.revenue.filter((x: any) => x.vehicle_id === v.id && !autoKeys.has(`${v.id}|${String(x.period).slice(0, 7)}`));
-      const revenue = Math.round(mclByTruck[v.id] || 0) + manualMonths.reduce((acc: number, x: any) => acc + Number(x.amount || 0), 0);
-      const fuel = sum(d.fuel, 'vehicle_id', v.id, 'total_cost');
-      const spares = sum(spareItems, 'truck', v.id, 'cost');
-      const tyres = SHOW_TYRE_COST ? sum(tyreItems, 'truck', v.id, 'cost') : 0;
-      const salaries = sum(salariesF, 'vehicle_id', v.id, 'amount');
-      const other = sum(d.costs, 'vehicle_id', v.id, 'amount');
-      const insurance = sum(d.truckCosts, 'vehicle_id', v.id, 'insurance');
-      const loans = sum(d.truckCosts, 'vehicle_id', v.id, 'loan');
-      const allowance = sum(d.truckCosts, 'vehicle_id', v.id, 'driver_allowance'); // only what is typed in the Insurance, Loans & Allowance tab
+      let revenue = Math.round(mclByTruck[v.id] || 0) + manualMonths.reduce((acc: number, x: any) => acc + Number(x.amount || 0), 0);
+      let fuel = sum(d.fuel, 'vehicle_id', v.id, 'total_cost');
+      let spares = sum(spareItems, 'truck', v.id, 'cost');
+      let tyres = SHOW_TYRE_COST ? sum(tyreItems, 'truck', v.id, 'cost') : 0;
+      let salaries = sum(salariesF, 'vehicle_id', v.id, 'amount');
+      let other = sum(d.costs, 'vehicle_id', v.id, 'amount');
+      let insurance = sum(d.truckCosts, 'vehicle_id', v.id, 'insurance');
+      let loans = sum(d.truckCosts, 'vehicle_id', v.id, 'loan');
+      let allowance = sum(d.truckCosts, 'vehicle_id', v.id, 'driver_allowance'); // only what is typed in the Insurance, Loans & Allowance tab
+      // CSL Uganda runs: Local = everything except the Uganda trips' fuel; Uganda = only the Uganda revenue and trip costs; Both = local plus Uganda
+      const ug = ugByTruck[v.id] || { revenue: 0, fuel: 0, allowance: 0, border: 0, other: 0, trips: 0 };
+      if (tripScope === 'uganda') {
+        revenue = Math.round(ug.revenue); fuel = ug.fuel; spares = 0; tyres = 0; salaries = 0; insurance = 0; loans = 0; allowance = ug.allowance; other = ug.border + ug.other;
+      } else if (tripScope === 'local') {
+        fuel = Math.max(0, fuel - ug.fuel);
+      } else {
+        revenue += Math.round(ug.revenue); allowance += ug.allowance; other += ug.border + ug.other;
+      }
       const cost = fuel + spares + tyres + salaries + other + insurance + loans + allowance;
-      return { id: v.id, plate: v.plate_number, sub: v.sub_account, revenue, fuel, spares, tyres, salaries, insurance, loans, allowance, other, cost, profit: revenue - cost };
-    });
-  }, [d, truck, spareItems, tyreItems, salariesF, tdf.okRow, mclByTruck, autoKeys]);
+      return { id: v.id, plate: v.plate_number, sub: v.sub_account, revenue, fuel, spares, tyres, salaries, insurance, loans, allowance, other, cost, profit: revenue - cost, ugActive: ug.trips > 0 || ug.revenue > 0 };
+    }).filter((r: any) => tripScope !== 'uganda' || r.ugActive);
+  }, [d, truck, spareItems, tyreItems, salariesF, tdf.okRow, mclByTruck, autoKeys, ugByTruck, tripScope]);
 
   const tot = rows.reduce((a: any, r: any) => {
     for (const k of ['revenue', 'fuel', 'spares', 'tyres', 'salaries', 'insurance', 'loans', 'allowance', 'other', 'cost', 'profit']) a[k] = (a[k] || 0) + r[k];
     return a;
   }, {} as any);
-  const unallocated = (truck === 'all' ? sparesNoTruck : 0) + d.costs.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0)
+  const unallocated = tripScope === 'uganda' ? 0 : (truck === 'all' ? sparesNoTruck : 0) + d.costs.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0)
     + salariesF.filter((c: any) => !c.vehicle_id).reduce((a: number, c: any) => a + Number(c.amount || 0), 0);
 
   const exportCsv = () => {
     const head = ['Truck', 'Sub-account', 'Revenue', 'Fuel', 'Spares', ...(SHOW_TYRE_COST ? ['Tyres'] : []), 'Driver salaries', 'Insurance', 'Loans', 'Driver allowance', 'Other truck costs', 'Total cost', 'Profit'];
     const lines = rows.map((r: any) => [r.plate, subLabel(r.sub), r.revenue, r.fuel, r.spares, ...(SHOW_TYRE_COST ? [r.tyres] : []), r.salaries, r.insurance, r.loans, r.allowance, r.other, r.cost, r.profit].join(','));
     const blob = new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `truck-profit-${fromM}_to_${toM}.csv`; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `truck-profit-${fromM}_to_${toM}${tripScope === 'both' ? '' : `-${tripScope}`}.csv`; a.click();
   };
 
   // Excel / PDF export of the Truck Summary (company name + logo on the PDF)
@@ -269,18 +302,21 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     const body = rows.map((r: any) => [r.plate, ...(showSub ? [subLabel(r.sub)] : []), ...nums(r)]);
     const total = ['TOTAL', ...(showSub ? [''] : []), ...nums({ ...tot, revenue: tot.revenue || 0, fuel: tot.fuel || 0, spares: tot.spares || 0, tyres: tot.tyres || 0, salaries: tot.salaries || 0, insurance: tot.insurance || 0, loans: tot.loans || 0, allowance: tot.allowance || 0, other: tot.other || 0, cost: tot.cost || 0, profit: tot.profit || 0 })];
     const period = fromM === toM ? monthLabel(`${fromM}-01`) : `${monthLabel(`${fromM}-01`)} to ${monthLabel(`${toM}-01`)}`;
-    const subtitleLines = [`Sub-account: ${showSub ? 'All sub-accounts' : subLabel(effSub)}   |   Period: ${period}`];
+    const scopeLabel = tripScope === 'uganda' ? 'Uganda trips only' : tripScope === 'local' ? 'Local trips only' : 'Local and Uganda trips';
+    const subtitleLines = [`Sub-account: ${showSub ? 'All sub-accounts' : subLabel(effSub)}   |   Period: ${period}`, `Trips: ${scopeLabel}`];
     const filt: string[] = [];
     if (truck !== 'all') filt.push(`Truck: ${plate[truck] || ''}`);
     if (tdf.driver !== 'all') filt.push(`Driver: ${driverName[tdf.driver] || ''}`);
     if (filt.length) subtitleLines.push(filt.join('   |   '));
     const notes: string[] = [];
+    if (tripScope === 'uganda') notes.push('Uganda trips only: revenue is the Uganda revenue entered on the Revenue tab; costs are the Uganda trips\' fuel, driver allowances, border and other trip costs. Spares, salaries, insurance and loans are not split by trip, so they are not included here.');
+    if (tripScope === 'local') notes.push('Local trips only: Uganda revenue and the Uganda trips\' fuel, allowances, border and other trip costs are left out.');
     if (truck === 'all' && unallocated > 0) {
       notes.push(`Costs not tied to a truck (overheads, financial and employment costs, unallocated salaries and spares): KES ${Math.round(unallocated).toLocaleString('en-KE')}`);
       notes.push(`Profit after these costs: KES ${Math.round((tot.profit || 0) - unallocated).toLocaleString('en-KE')}`);
     }
     return {
-      fileName: `truck-profit-${fromM}_to_${toM}`, title: 'Truck Profit Summary', subtitleLines, headers, body, total,
+      fileName: `truck-profit-${fromM}_to_${toM}${tripScope === 'both' ? '' : `-${tripScope}`}`, title: 'Truck Profit Summary', subtitleLines, headers, body, total,
       firstNumCol: showSub ? 2 : 1, profitCol: headers.length - 1, notes,
     };
   };
@@ -383,6 +419,17 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     const amount = Number(ef.amount);
     if (!ef.truck) return toast('Choose the truck', 'error');
     if (!(amount > 0)) return toast('Enter the revenue', 'error');
+    if (revType === 'uganda') {
+      if (vehSub[ef.truck] !== 'csl') return toast('Uganda revenue is only for CSL trucks', 'error');
+      setSaving(true);
+      const { error: ue } = await supabase.from('uganda_truck_revenue').insert({
+        vehicle_id: ef.truck, period: `${ef.month}-01`, input_amount: amount, amount: withVat(amount), notes: ef.notes.trim() || null, entered_by: who,
+      });
+      setSaving(false);
+      if (ue) return toast(/uganda_truck_revenue/.test(ue.message) ? `Run the migration 20261215120000_csl_uganda_revenue.sql in Supabase first. (${ue.message})` : ue.message, 'error');
+      toast(`Added ${kes(withVat(amount))} (incl. ${vatPct}% tax) to the truck's Uganda revenue`); setEf({ ...ef, amount: '', notes: '' }); load();
+      return;
+    }
     setSaving(true);
     const error = await addRevenue(subOfTruck(ef.truck, ef.sub), ef.truck, ef.month, amount, ef.notes.trim());
     setSaving(false);
@@ -565,7 +612,11 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
         <>
           {view === 'summary' && (
             <div className="space-y-3">
-              <div className="relative flex justify-end">
+              <div className="relative flex flex-wrap items-end justify-end gap-3">
+                <div><label className={labelCls}>Trips included (screen, Excel, PDF)</label>
+                  <select value={tripScope} onChange={e => setTripScope(e.target.value as any)} className={inputCls}>
+                    <option value="both">Local and Uganda trips</option><option value="local">Local trips only</option><option value="uganda">Uganda trips only (CSL)</option>
+                  </select></div>
                 <button onClick={() => setExportOpen(o => !o)} disabled={exporting} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 disabled:opacity-60"><Download className="h-4 w-4" /> {exporting ? 'Exporting...' : 'Export'} <ChevronDown className="h-4 w-4" /></button>
                 {exportOpen && (
                   <div className="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
@@ -585,6 +636,9 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
                   <td className={`text-right tabular-nums ${(tot.profit || 0) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{kes(tot.profit || 0)}</td></tr>
               </Table>
               <p className="text-xs text-slate-500">
+                {tripScope === 'uganda' && 'Uganda trips only: revenue is the Uganda revenue from the Revenue tab; costs are the Uganda trips\' fuel, driver allowances, border and other trip costs (spares, salaries, insurance and loans are not split by trip). '}
+                {tripScope === 'local' && 'Local trips only: Uganda revenue and Uganda trip costs are left out. '}
+                {tripScope === 'both' && 'Uganda revenue and Uganda trip costs (driver allowance and border and other costs, in the Driver allowance and Other costs columns) are included for CSL trucks. '}
                 Costs not tied to a truck (whole sub-account overheads, financial and employment costs, unallocated salaries, spares bought for store/office): <b>{kes(unallocated)}</b>.
                 Profit after these: <b>{kes((tot.profit || 0) - (truck === 'all' ? unallocated : 0))}</b>{truck !== 'all' && ' (shown for all trucks only)'}.
                 Spares are counted in the month they are bought (purchase date), on the truck they are fitted to or under store/office; fuel from the Fuel page; revenue from the Revenue tab; insurance and loans from the Insurance, Loans &amp; Allowance tab; driver allowance from the Driver allowance column typed in the Insurance, Loans &amp; Allowance tab.
@@ -606,10 +660,14 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
               <EntryForm color={portalColor} onSave={saveRevenue} saving={saving} note={(() => {
                 const amt = Number(ef.amount);
                 const cur = d.revenue.find((r: any) => r.vehicle_id === ef.truck && String(r.period).slice(0, 7) === ef.month);
+                if (revType === 'uganda') return amt > 0 ? `${kes(amt)} × ${Math.round(VAT_MULTIPLIER * 100)}% = ${kes(withVat(amt))} will be saved as Uganda revenue for this CSL truck and month. It shows in the Uganda Trips Report and in the Truck Summary (Uganda / Both).` : 'Uganda revenue is kept apart from local revenue. Each amount is multiplied by 116% (tax inclusive) like local revenue.';
                 if (!(amt > 0)) return `Each amount is multiplied by ${Math.round(VAT_MULTIPLIER * 100)}% (tax inclusive) and added to the revenue already saved for that truck and month.`;
                 return `${kes(amt)} × ${Math.round(VAT_MULTIPLIER * 100)}% = ${kes(withVat(amt))} will be added${cur ? ` to ${kes(Number(cur.amount))} → new total ${kes(Number(cur.amount) + withVat(amt))}` : ' to the truck and month'}.`;
               })()}>
                 {SubPick()}
+                <div><label className={labelCls}>Revenue for</label>
+                  <select value={revType} onChange={e => { const v = e.target.value as 'local' | 'uganda'; setRevType(v); if (v === 'uganda') setEf(f => ({ ...f, sub: 'csl', truck: '' })); }} className={inputCls}>
+                    <option value="local">Local trips</option><option value="uganda">Uganda trips (CSL)</option></select></div>
                 <div><label className={labelCls}>Month</label><input type="month" value={ef.month} onChange={e => setEf({ ...ef, month: e.target.value })} className={inputCls} /></div>
                 {TruckPick('— Select truck —')}
                 <div><label className={labelCls}>Revenue (KES)</label><input type="number" value={ef.amount} onChange={e => setEf({ ...ef, amount: e.target.value })} className={inputCls} /></div>
@@ -658,6 +716,14 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
                     </Fragment>
                   );
                 })}
+              </Table>
+              <h3 className="text-sm font-bold text-slate-700">Uganda revenue (CSL)</h3>
+              <Table head={['Month', 'Truck', 'Revenue (incl. tax)', 'Typed', 'Notes', 'Entered by', '']}>
+                {d.ugRevenue.filter((r: any) => truck === 'all' || r.vehicle_id === truck).map((r: any) => (
+                  <tr key={r.id}><td>{monthLabel(r.period)}</td><td className="font-bold">{plate[r.vehicle_id] || '—'}</td><Num v={Number(r.amount)} bold /><Num v={Number(r.input_amount)} /><td>{r.notes || '—'}</td><td>{r.entered_by || '—'}</td>
+                    <td><button onClick={() => remove('uganda_truck_revenue', r.id)} className="text-slate-400 hover:text-red-600" aria-label="Delete Uganda revenue entry"><Trash2 className="h-4 w-4" /></button></td></tr>
+                ))}
+                {d.ugRevenue.length === 0 && <tr><td colSpan={7} className="text-center text-slate-500">No Uganda revenue entered for this period. Choose "Uganda trips (CSL)" in Revenue for, above. To correct an amount, delete the entry and add it again.</td></tr>}
               </Table>
               <p className="text-xs text-slate-500">Saving again for the same truck and month adds to the month's total. Click the arrow on a row to see each amount you entered: edit or delete just the wrong one. The bin on the row itself removes the whole month.</p>
             </div>
