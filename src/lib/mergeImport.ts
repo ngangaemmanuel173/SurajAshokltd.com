@@ -44,7 +44,14 @@ function nextDay(iso: string): string {
 
 type Candidate = { data: Record<string, any>; inFile: boolean; id?: string; plan?: ImportPlan };
 
-export async function planTripMerge(table: string, rec: Record<string, any>, earlier: ImportPlan[]): Promise<PlanResult> {
+export type MergeOptions = {
+  /** fields that are written onto a matched trip even when it already has a different value (e.g. region local -> uganda) */
+  override?: string[];
+  /** worked out from the matched trip as it will look after the merge (e.g. status from date_delivered); changes are added to the patch */
+  derive?: (merged: Record<string, any>) => Record<string, any>;
+};
+
+export async function planTripMerge(table: string, rec: Record<string, any>, earlier: ImportPlan[], opts?: MergeOptions): Promise<PlanResult> {
   const date = rec.trip_date ? String(rec.trip_date).slice(0, 10) : '';
 
   // Without a date and truck there is nothing to match on: it would be saved as a new trip.
@@ -101,8 +108,14 @@ export async function planTripMerge(table: string, rec: Record<string, any>, ear
   for (const [k, v] of Object.entries(rec)) {
     if (PROTECTED.has(k) || isEmpty(v)) continue;
     if (!match.inFile && !(k in match.data)) continue; // not a column of the saved trip
+    if (opts?.override?.includes(k)) { if (norm(match.data[k]) !== norm(v)) patch[k] = v; continue; }
     if (isEmpty(match.data[k])) patch[k] = v;
     else if (norm(match.data[k]) !== norm(v)) kept.push({ field: k, file: v, saved: match.data[k] });
+  }
+
+  if (opts?.derive) {
+    const merged = { ...match.data, ...patch };
+    for (const [k, v] of Object.entries(opts.derive(merged))) if (norm(merged[k]) !== norm(v)) patch[k] = v;
   }
 
   // matched a new trip that an earlier row of this file already adds: fold the details into it
