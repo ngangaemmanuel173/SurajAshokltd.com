@@ -13,7 +13,7 @@ import { BulkImportModal } from '@/components/BulkImportModal';
 import { planTripMerge, applyTripPlan, isValidIsoDay } from '@/lib/mergeImport';
 import { CSL_TRIP_COLUMNS, UGANDA_TRIP_COLUMNS, LONG_TRIP_COLUMNS, TARMAL_TRIP_COLUMNS } from '@/lib/importColumns';
 import { resolveNamesToIds } from '@/lib/importLookups';
-import { UGANDA_DESTINATIONS, daysBetween, tripRevenue, prepareUgandaImportRow, ugandaMergeDerive } from '@/lib/ugandaTrips';
+import { UGANDA_DESTINATIONS, daysBetween, prepareUgandaImportRow, ugandaMergeDerive } from '@/lib/ugandaTrips';
 
 // Material source abbreviations used in MCL
 const SOURCES: Record<string, string> = {
@@ -84,7 +84,6 @@ type FormState = {
   distance_km: string;
   // CSL: local trip or a long-distance Uganda trip
   region: 'local' | 'uganda';
-  rate_per_ton: string;
   driver_allowance: string;
   border_costs: string;
   other_trip_costs: string;
@@ -110,7 +109,6 @@ const emptyForm = (): FormState => ({
   net_weight: '',
   distance_km: '',
   region: 'local',
-  rate_per_ton: '',
   driver_allowance: '',
   border_costs: '',
   other_trip_costs: '',
@@ -200,7 +198,6 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
       net_weight: t.net_tallage ? String(t.net_tallage) : '',
       distance_km: t.distance_km != null ? String(t.distance_km) : '',
       region: t.region === 'uganda' ? 'uganda' : 'local',
-      rate_per_ton: t.rate_per_ton != null ? String(t.rate_per_ton) : '',
       driver_allowance: t.driver_allowance != null ? String(t.driver_allowance) : '',
       border_costs: t.border_costs != null ? String(t.border_costs) : '',
       other_trip_costs: t.other_trip_costs != null ? String(t.other_trip_costs) : '',
@@ -249,14 +246,13 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
         payload.date_delivered = form.date_delivered || null;
         payload.days_taken = form.date_delivered ? daysBetween(form.date_loaded, form.date_delivered) : null;
         payload.status = form.date_delivered ? 'completed' : 'in_transit';
-        payload.rate_per_ton = money(form.rate_per_ton);
         payload.driver_allowance = money(form.driver_allowance);
         payload.border_costs = money(form.border_costs);
         payload.other_trip_costs = money(form.other_trip_costs);
       } else {
         // switching a trip back to local clears the Uganda-only fields
         payload.date_loaded = null; payload.date_delivered = null; payload.days_taken = null;
-        payload.rate_per_ton = null; payload.driver_allowance = null; payload.border_costs = null; payload.other_trip_costs = null;
+        payload.driver_allowance = null; payload.border_costs = null; payload.other_trip_costs = null;
       }
     } else if (isLongDistance) {
       payload.departure_point = form.from_location;
@@ -557,13 +553,8 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
               </div>
               {form.region === 'uganda' && (
                 <>
-                  <div>
-                    <label className="label">Rate per ton (KES)</label>
-                    <input type="number" min="0" step="0.01" className="input" placeholder="KES per ton" value={form.rate_per_ton} onChange={e => setForm({ ...form, rate_per_ton: e.target.value })} />
-                  </div>
-                  <div className="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm text-slate-700">
-                    Trip revenue: <span className="font-bold text-slate-900">KES {tripRevenue(Number(form.net_weight) || 0, Number(form.rate_per_ton) || 0).toLocaleString('en-KE')}</span>
-                    <span className="text-xs text-slate-500"> (weight x rate per ton)</span>
+                  <div className="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-600">
+                    Revenue for Uganda trips is entered by Sales &amp; Reports on the Revenue tab (one figure per truck per month), not here.
                   </div>
                   <div>
                     <label className="label">Driver allowance (KES)</label>
@@ -761,7 +752,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
           portalColor={portalColor}
           subAccount={subAccount}
           sampleColumns={UGANDA_TRIP_COLUMNS}
-          sampleRow={['2026-12-01', '2026-12-06', vehicles[0]?.plate_number || 'KXX 000X', drivers[0]?.name || 'Driver Name', 'Beams', '83202/335', 'Mombasa Cement Ltd (MICD)', 'Tororo', '27.5', '2000', '6000', '4000', '500']}
+          sampleRow={['2026-12-01', '2026-12-06', vehicles[0]?.plate_number || 'KXX 000X', drivers[0]?.name || 'Driver Name', 'Beams', '83202/335', 'Mombasa Cement Ltd (MICD)', 'Tororo', '27.5', '6000', '4000', '500']}
           transformRecord={rec => prepareUgandaImportRow(resolveNamesToIds(rec, vehicles, drivers))}
           // A row for a trip that is already saved (same truck, date loaded and delivery no.) turns it into a Uganda trip and fills in what is blank
           planRecord={(rec, earlier) => planTripMerge(tableName, rec, earlier, { override: ['region'], derive: ugandaMergeDerive })}
