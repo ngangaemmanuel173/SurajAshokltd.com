@@ -25,10 +25,12 @@ export interface ExportTable {
   profitCol?: number;
   /** extra lines printed under the table */
   notes?: string[];
+  /** columns that need decimals (e.g. tons): column index -> number of decimals. Others show whole numbers. */
+  decimalCols?: Record<number, number>;
 }
 
 const generatedOn = () => new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const fmt = (n: number) => Math.round(n).toLocaleString('en-KE');
+const fmt = (n: number, decimals = 0) => (decimals > 0 ? n.toLocaleString('en-KE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : Math.round(n).toLocaleString('en-KE'));
 
 /* ------------------------------ Excel ------------------------------ */
 export function exportExcel(t: ExportTable): void {
@@ -52,7 +54,7 @@ export function exportExcel(t: ExportTable): void {
   for (let r = first; r <= last; r++) {
     for (let c = t.firstNumCol; c < t.headers.length; c++) {
       const cell = ws[XLSX.utils.encode_cell({ r, c })];
-      if (cell && typeof cell.v === 'number') cell.z = '#,##0';
+      if (cell && typeof cell.v === 'number') { const dp = t.decimalCols?.[c] ?? 0; cell.z = dp > 0 ? `#,##0.${'0'.repeat(dp)}` : '#,##0'; }
     }
   }
   ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(3, t.headers.length - 1) } }];
@@ -147,7 +149,7 @@ export async function exportPdf(t: ExportTable): Promise<void> {
       if (isProfit) doc.setTextColor(...(((v as number) < 0 ? [185, 28, 28] : [21, 128, 61]) as [number, number, number]));
       else doc.setTextColor(30, 41, 59);
       if (i < t.firstNumCol) doc.text(String(v), xs[i] + 1.5, y + 4.7);
-      else doc.text(typeof v === 'number' ? fmt(v) : String(v), xs[i] + widths[i] - 1.5, y + 4.7, { align: 'right' });
+      else doc.text(typeof v === 'number' ? fmt(v, t.decimalCols?.[i] ?? 0) : String(v), xs[i] + widths[i] - 1.5, y + 4.7, { align: 'right' });
     });
     doc.setDrawColor(226, 232, 240); doc.setLineWidth(0.1); doc.line(M, y + RH, PW - M, y + RH);
     y += RH;
