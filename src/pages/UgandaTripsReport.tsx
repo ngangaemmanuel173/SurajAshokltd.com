@@ -6,7 +6,7 @@ import { StatCard } from '@/components/StatCard';
 import { LoadingSpinner, EmptyState, ErrorState } from '@/components/Shared';
 import { useToast } from '@/components/Toast';
 import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
-import { buildTripRows, summarise, grandTotal, avgDays, revenueByTruck, type UgandaFuelRow, type UgandaSummary, type UgandaTripRow } from '@/lib/ugandaTrips';
+import { buildTripRows, summarise, grandTotal, avgDays, revenueByTruck, type UgandaSummary, type UgandaTripRow } from '@/lib/ugandaTrips';
 
 type View = 'destination' | 'truck' | 'driver' | 'trips';
 const VIEWS: { id: View; label: string }[] = [
@@ -92,7 +92,6 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [trips, setTrips] = useState<any[]>([]);
-  const [fuel, setFuel] = useState<UgandaFuelRow[]>([]);
   const [revRows, setRevRows] = useState<{ vehicle_id: string | null; amount: number }[]>([]);
   const [exporting, setExporting] = useState(false);
 
@@ -104,23 +103,13 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
       .order('trip_date', { ascending: false }).range(0, 4999);
     if (tr.error) {
       setError(/region|column/i.test(tr.error.message) ? `The CSL Uganda fields are not in the database yet. Run the migration 20261215090000_csl_uganda_trips.sql in Supabase. (${tr.error.message})` : tr.error.message);
-      setTrips([]); setFuel([]); setRevRows([]); setLoading(false); return;
+      setTrips([]); setRevRows([]); setLoading(false); return;
     }
     const list = (tr.data as any[]) || [];
     setTrips(list);
 
-    // CSL fuel is one entry per truck per day: fetch the entries inside the trips' loaded..delivered windows
     const ids = [...new Set(list.map(t => t.vehicle_id).filter(Boolean))] as string[];
-    if (!ids.length) { setFuel([]); setRevRows([]); setLoading(false); return; }
-    const starts = list.map(t => String(t.date_loaded || t.trip_date).slice(0, 10)).sort();
-    const ends = list.map(t => String(t.date_delivered || localIso(new Date())).slice(0, 10)).sort();
-    const fr = await supabase.from('sub_account_fuel')
-      .select('vehicle_id, refuel_date, actual_litres, total_cost')
-      .eq('sub_account', 'csl').in('vehicle_id', ids)
-      .gte('refuel_date', starts[0]).lte('refuel_date', ends[ends.length - 1]).range(0, 4999);
-    if (fr.error) { showToast(`Fuel could not be loaded: ${fr.error.message}`, 'error'); setFuel([]); }
-    else setFuel((fr.data as UgandaFuelRow[]) || []);
-
+    if (!ids.length) { setRevRows([]); setLoading(false); return; }
     // Uganda revenue is typed by Sales & Reports on the Revenue tab (Revenue for: Uganda trips), per truck and month (period = first day of the month)
     const rv = await supabase.from('uganda_truck_revenue')
       .select('vehicle_id, amount')
@@ -132,7 +121,7 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const allRows = useMemo(() => buildTripRows(trips, fuel, localIso(new Date())), [trips, fuel]);
+  const allRows = useMemo(() => buildTripRows(trips, localIso(new Date())), [trips]);
   const destinations = useMemo(() => [...new Set(allRows.map(r => r.destination))].sort(), [allRows]);
   const trucks = useMemo(() => [...new Map(allRows.map(r => [r.truckId, r.truck])).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1)), [allRows]);
   const drivers = useMemo(() => [...new Map(allRows.filter(r => r.driverId).map(r => [r.driverId, r.driver])).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1)), [allRows]);
@@ -165,7 +154,7 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
       firstNumCol: table.firstNumCol, profitCol: table.profitCol, decimalCols: table.decimalCols,
       notes: [
         'Revenue is the Uganda revenue Sales & Reports entered on the Revenue tab for the truck (whole months, tax inclusive), shown in the By truck view only. Profit = revenue - fuel - driver allowances - border costs - other trip costs.',
-        'Fuel = the truck\'s daily fuel entries from the date loaded to the date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans). Trips still on the road are counted up to today and are not in the average days.',
+        'Fuel = the total fuel entered on each trip. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans). Trips still on the road are counted up to today and are not in the average days.',
       ],
     };
   };
@@ -237,7 +226,7 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
             </table>
           </div>
           <p className="text-xs text-slate-500">
-            Trips are counted in the period they were loaded. Revenue is the Uganda revenue entered on the Revenue tab (Revenue for: Uganda trips) per truck and month, so local runs are not included. It counts whole months, appears per truck only, and is hidden when a destination or driver filter is on. Fuel is the truck's daily fuel entries between date loaded and date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans).
+            Trips are counted in the period they were loaded. Revenue is the Uganda revenue entered on the Revenue tab (Revenue for: Uganda trips) per truck and month, so local runs are not included. It counts whole months, appears per truck only, and is hidden when a destination or driver filter is on. Fuel is the total entered on each trip (not taken from the Fuel page). Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans).
           </p>
         </>
       )}
