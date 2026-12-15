@@ -11,9 +11,9 @@ import { useToast } from '@/components/Toast';
 import { SubAccount, MCLArea } from '@/lib/portals';
 import { BulkImportModal } from '@/components/BulkImportModal';
 import { planTripMerge, applyTripPlan, isValidIsoDay } from '@/lib/mergeImport';
-import { CSL_TRIP_COLUMNS, LONG_TRIP_COLUMNS, TARMAL_TRIP_COLUMNS } from '@/lib/importColumns';
+import { CSL_TRIP_COLUMNS, UGANDA_TRIP_COLUMNS, LONG_TRIP_COLUMNS, TARMAL_TRIP_COLUMNS } from '@/lib/importColumns';
 import { resolveNamesToIds } from '@/lib/importLookups';
-import { UGANDA_DESTINATIONS, daysBetween, tripRevenue } from '@/lib/ugandaTrips';
+import { UGANDA_DESTINATIONS, daysBetween, tripRevenue, prepareUgandaImportRow, ugandaMergeDerive } from '@/lib/ugandaTrips';
 
 // Material source abbreviations used in MCL
 const SOURCES: Record<string, string> = {
@@ -136,6 +136,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
   const [drivers, setDrivers] = useState<any[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [isUgandaBulkOpen, setIsUgandaBulkOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm());
@@ -315,6 +316,16 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
           <Upload className="h-4 w-4 text-slate-500" />
           Bulk Import
         </button>
+        {isCSL && (
+          <button
+            onClick={() => setIsUgandaBulkOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white rounded-lg shadow-sm hover:opacity-90 transition-opacity"
+            style={{ background: portalColor }}
+          >
+            <Upload className="h-4 w-4" />
+            Import Uganda Trips
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -739,6 +750,29 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
         }}
         onSuccess={loadData}
       />
+
+      {isCSL && (
+        <BulkImportModal
+          open={isUgandaBulkOpen}
+          onClose={() => setIsUgandaBulkOpen(false)}
+          tableName={tableName}
+          title="Import Uganda Trips"
+          templateFileName="csl_uganda_trips_template"
+          portalColor={portalColor}
+          subAccount={subAccount}
+          sampleColumns={UGANDA_TRIP_COLUMNS}
+          sampleRow={['2026-12-01', '2026-12-06', vehicles[0]?.plate_number || 'KXX 000X', drivers[0]?.name || 'Driver Name', 'Beams', '83202/335', 'Mombasa Cement Ltd (MICD)', 'Tororo', '27.5', '2000', '6000', '4000', '500']}
+          transformRecord={rec => prepareUgandaImportRow(resolveNamesToIds(rec, vehicles, drivers))}
+          // A row for a trip that is already saved (same truck, date loaded and delivery no.) turns it into a Uganda trip and fills in what is blank
+          planRecord={(rec, earlier) => planTripMerge(tableName, rec, earlier, { override: ['region'], derive: ugandaMergeDerive })}
+          applyPlan={plan => applyTripPlan(tableName, plan)}
+          labelRecord={rec => {
+            const plate = vehicles.find(v => v.id === rec.vehicle_id)?.plate_number || 'No truck';
+            return [plate, rec.trip_date, rec.destination, rec.delivery_no].filter(Boolean).join(' · ');
+          }}
+          onSuccess={loadData}
+        />
+      )}
     </div>
   );
 }
