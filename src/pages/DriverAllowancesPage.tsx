@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { Wallet, Plus, Trash2, X, ChevronLeft, ChevronRight, Download, Zap, Pencil, Upload, Settings2 } from 'lucide-react';
+import { Wallet, Plus, Trash2, X, ChevronLeft, ChevronRight, Download, ChevronDown, Zap, Pencil, Upload, Settings2 } from 'lucide-react';
+import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { LoadingSpinner, EmptyState } from '@/components/Shared';
@@ -538,6 +539,31 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
     URL.revokeObjectURL(url);
   };
 
+  // MCL: Excel and PDF of the week grid (driver x day), with the company header like the cost reports
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const buildWeekExport = (): ExportTable => {
+    const list = gridDrivers.filter(d => grid[d.id]);
+    const driverLabel = driverF !== 'all' ? (drivers.find(x => x.id === driverF)?.name || '') : '';
+    return {
+      fileName: `driver-allowances_${subAccount}_${weekStart}_to_${weekEnd}`,
+      title: `Driver Allowances - ${subAccount.toUpperCase()}`,
+      subtitleLines: [`Week ${fmtDate(weekStart)} to ${fmtDate(weekEnd)} (Saturday to Friday)`, ...(driverLabel ? [`Driver: ${driverLabel}`] : [])],
+      headers: ['Driver', ...days.map(d => `${dayName(d)} ${dayShort(d)}`), 'Week total'],
+      body: list.map(d => [d.name, ...days.map(day => grid[d.id]?.[day] || 0), driverTotal(d.id)]),
+      total: ['TOTAL', ...days.map(dayTotal), weekTotal],
+      firstNumCol: 1,
+    };
+  };
+  const runWeekExport = async (kind: 'excel' | 'pdf' | 'csv') => {
+    setExportOpen(false);
+    if (kind === 'csv') return exportCsv();
+    setExporting(true);
+    try { if (kind === 'excel') exportExcel(buildWeekExport()); else await exportPdf(buildWeekExport()); }
+    catch (e: any) { toast(e?.message || 'Could not export', 'error'); }
+    finally { setExporting(false); }
+  };
+
   // CSL: one typed-in total per driver per week (week view). Month view only adds the weeks up.
   const cslRows = useMemo(() => {
     let list = drivers.filter(d => driverF === 'all' || d.id === driverF).map(d => ({ id: d.id as string, name: d.name as string }));
@@ -677,9 +703,24 @@ export function DriverAllowancesPage({ portalColor, subAccount }: { portalColor:
           {!isCsl && !isTarmal && <button onClick={() => recalcWeek()} disabled={generating} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <Zap className="h-4 w-4" /> {generating ? 'Working...' : 'Recalculate week'}
           </button>}
-          <button onClick={isCsl ? exportCslCsv : exportCsv} disabled={visible.length === 0} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          {subAccount === 'mcl' ? (
+            <div className="relative">
+              <button onClick={() => setExportOpen(o => !o)} disabled={visible.length === 0 || exporting} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                <Download className="h-4 w-4" /> {exporting ? 'Exporting...' : 'Export week'} <ChevronDown className="h-4 w-4" />
+              </button>
+              {exportOpen && (
+                <div className="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+                  <button onClick={() => runWeekExport('excel')} className="block w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">Excel (.xlsx)</button>
+                  <button onClick={() => runWeekExport('pdf')} className="block w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">PDF</button>
+                  <button onClick={() => runWeekExport('csv')} className="block w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">CSV</button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button onClick={isCsl ? exportCslCsv : exportCsv} disabled={visible.length === 0} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <Download className="h-4 w-4" /> {monthOn ? 'Export month' : 'Export week'}
           </button>
+          )}
           {<button onClick={() => setIsBulkOpen(true)} className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <Upload className="h-4 w-4" /> Bulk Import
           </button>}
