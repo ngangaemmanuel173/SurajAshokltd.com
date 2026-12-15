@@ -16,7 +16,6 @@ import { withVat, VAT_MULTIPLIER } from '@/lib/vat';
 import { SHOW_TYRE_COST } from '@/lib/report-utils';
 import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
 import { dayTotals, parseSources, TRIP_NUMS, type McRate } from '@/lib/mclGrid';
-import { allocateFuel } from '@/lib/ugandaTrips';
 
 /* ------------------------------------------------------------------ */
 /* Reports & Costs                                                     */
@@ -165,7 +164,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     const mclRates = (mclRatesRes.data || []).map((r: any) => ({ ...r, rate_per_ton: Number(r.rate_per_ton), fuel_litres: Number(r.fuel_litres) }));
     // CSL Uganda: revenue typed on the Revenue tab (own table) and the Uganda trips with their trip costs. Empty if the migration has not run yet.
     const ugRev = await supabase.from('uganda_truck_revenue').select('*').gte('period', start).lte('period', end).order('created_at', { ascending: false });
-    const ugTr = await supabase.from('csl_trips').select('id, vehicle_id, trip_date, date_loaded, date_delivered, driver_allowance, border_costs, other_trip_costs')
+    const ugTr = await supabase.from('csl_trips').select('id, vehicle_id, trip_date, date_loaded, date_delivered, driver_allowance, border_costs, other_trip_costs, fuel_cost')
       .eq('region', 'uganda').gte('date_loaded', start).lte('date_loaded', end).range(0, 4999);
     const firstErr = [veh, fuel, hist, parts, tyres, rev, costs, sal, tcs].find((r: any) => r.error) as any;
     if (firstErr) toast(`Some data could not load: ${firstErr.error.message}`, 'error');
@@ -237,15 +236,14 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
     const o: Record<string, { revenue: number; fuel: number; allowance: number; border: number; other: number; trips: number }> = {};
     const get = (id: string) => (o[id] ||= { revenue: 0, fuel: 0, allowance: 0, border: 0, other: 0, trips: 0 });
     for (const r of d.ugRevenue) if (r.vehicle_id) get(r.vehicle_id).revenue += Number(r.amount || 0);
-    const fuelByTrip = allocateFuel(d.ugTrips, d.fuel as any[], new Date().toLocaleDateString('en-CA'));
     for (const t of d.ugTrips) {
       if (!t.vehicle_id) continue;
       const x = get(t.vehicle_id);
       x.trips += 1; x.allowance += Number(t.driver_allowance || 0); x.border += Number(t.border_costs || 0); x.other += Number(t.other_trip_costs || 0);
-      x.fuel += fuelByTrip.get(t.id)?.cost || 0;
+      x.fuel += Number(t.fuel_cost || 0); // total typed on the trip, not on the Fuel page
     }
     return o;
-  }, [d.ugRevenue, d.ugTrips, d.fuel]);
+  }, [d.ugRevenue, d.ugTrips]);
 
   const rows = useMemo(() => {
     const trucks = reportVehicles.filter((v: any) => (truck === 'all' || v.id === truck) && tdf.okRow(v.id, null));
@@ -263,14 +261,14 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
       let insurance = sum(d.truckCosts, 'vehicle_id', v.id, 'insurance');
       let loans = sum(d.truckCosts, 'vehicle_id', v.id, 'loan');
       let allowance = sum(d.truckCosts, 'vehicle_id', v.id, 'driver_allowance'); // only what is typed in the Insurance, Loans & Allowance tab
-      // CSL Uganda runs: Local = everything except the Uganda trips' fuel; Uganda = only the Uganda revenue and trip costs; Both = local plus Uganda
+      // CSL Uganda runs: Local = the normal figures (Uganda fuel is typed on the trip, not on the Fuel page); Uganda = only the Uganda revenue and trip costs; Both = local plus Uganda
       const ug = ugByTruck[v.id] || { revenue: 0, fuel: 0, allowance: 0, border: 0, other: 0, trips: 0 };
       if (tripScope === 'uganda') {
         revenue = Math.round(ug.revenue); fuel = ug.fuel; spares = 0; tyres = 0; salaries = 0; insurance = 0; loans = 0; allowance = ug.allowance; other = ug.border + ug.other;
       } else if (tripScope === 'local') {
-        fuel = Math.max(0, fuel - ug.fuel);
+        // nothing to take out: Uganda trip fuel is not in the Fuel page figures
       } else {
-        revenue += Math.round(ug.revenue); allowance += ug.allowance; other += ug.border + ug.other;
+        revenue += Math.round(ug.revenue); fuel += ug.fuel; allowance += ug.allowance; other += ug.border + ug.other;
       }
       const cost = fuel + spares + tyres + salaries + other + insurance + loans + allowance;
       return { id: v.id, plate: v.plate_number, sub: v.sub_account, revenue, fuel, spares, tyres, salaries, insurance, loans, allowance, other, cost, profit: revenue - cost, ugActive: ug.trips > 0 || ug.revenue > 0 };
