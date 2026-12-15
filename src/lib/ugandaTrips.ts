@@ -5,17 +5,13 @@
  * Money rules
  *  - Revenue          = NOT on the trip. Sales & Reports type one figure per truck per month on the Revenue tab
  *                       (truck_revenue, already incl. tax). The report shows it per truck only.
- *  - Fuel             = CSL fuel is recorded once a day per truck (no trip link), so a fuel entry is
- *                       counted against the Uganda trip of that truck whose date_loaded..date_delivered
- *                       window contains the refuel date. A trip with no delivered date is counted up to today.
- *                       If two trips of one truck contain the date (hand-over day), the later trip gets it.
+ *  - Fuel             = the total for the trip (litres and KES), typed once on the Uganda trip when the truck is back.
+ *                       It is NOT taken from the daily Fuel page, so do not enter it in both places.
  *  - Truck profit     = truck revenue (Revenue tab) - fuel - driver allowance - border costs - other trip costs
  *                       (monthly truck costs such as spares, tyres, salaries and insurance are NOT included)
  */
 
 export const UGANDA_DESTINATIONS = ['Moroto', 'Tororo'];
-
-export interface UgandaFuelRow { vehicle_id: string | null; refuel_date: string; actual_litres: number | null; total_cost: number | null }
 
 export interface UgandaTripRow {
   id: string;
@@ -53,40 +49,12 @@ export function daysBetween(from: string | null | undefined, to: string | null |
   return d > 0 ? d : 0;
 }
 
-/** Map of trip id -> fuel taken during that trip. */
-export function allocateFuel(trips: any[], fuel: UgandaFuelRow[], todayIso: string): Map<string, { litres: number; cost: number }> {
-  const out = new Map<string, { litres: number; cost: number }>();
-  const byTruck = new Map<string, any[]>();
-  for (const t of trips) {
-    if (!t.vehicle_id) continue;
-    const loaded = (t.date_loaded || t.trip_date || '').slice(0, 10);
-    if (!loaded) continue;
-    const list = byTruck.get(t.vehicle_id) || [];
-    list.push({ id: t.id, loaded, end: (t.date_delivered || todayIso).slice(0, 10) });
-    byTruck.set(t.vehicle_id, list);
-  }
-  for (const f of fuel) {
-    if (!f.vehicle_id || !f.refuel_date) continue;
-    const date = f.refuel_date.slice(0, 10);
-    const windows = (byTruck.get(f.vehicle_id) || []).filter(w => date >= w.loaded && date <= w.end);
-    if (!windows.length) continue;
-    windows.sort((a, b) => (a.loaded < b.loaded ? 1 : a.loaded > b.loaded ? -1 : 0)); // latest start first
-    const w = windows[0];
-    const cur = out.get(w.id) || { litres: 0, cost: 0 };
-    cur.litres += num(f.actual_litres);
-    cur.cost += num(f.total_cost);
-    out.set(w.id, cur);
-  }
-  return out;
-}
-
-export function buildTripRows(trips: any[], fuel: UgandaFuelRow[], todayIso: string): UgandaTripRow[] {
-  const fuelByTrip = allocateFuel(trips, fuel, todayIso);
+export function buildTripRows(trips: any[], todayIso: string): UgandaTripRow[] {
   return trips.map(t => {
     const loaded = String(t.date_loaded || t.trip_date || '').slice(0, 10);
     const delivered = t.date_delivered ? String(t.date_delivered).slice(0, 10) : null;
     const tons = num(t.net_tallage);
-    const f = fuelByTrip.get(t.id) || { litres: 0, cost: 0 };
+    const f = { litres: num(t.fuel_litres), cost: num(t.fuel_cost) };
     const allowance = num(t.driver_allowance);
     const border = num(t.border_costs);
     const other = num(t.other_trip_costs);
@@ -214,6 +182,8 @@ export function prepareUgandaImportRow(rec: Record<string, any>): Record<string,
   delete out.rate_per_ton; // revenue is not entered on Uganda trips
   out.driver_allowance = numberCell(out.driver_allowance, 'driver_allowance');
   out.border_costs = numberCell(out.border_costs, 'border_costs');
+  out.fuel_litres = numberCell(out.fuel_litres, 'fuel_litres');
+  out.fuel_cost = numberCell(out.fuel_cost, 'fuel_cost');
   out.other_trip_costs = numberCell(out.other_trip_costs, 'other_trip_costs');
   return out;
 }
