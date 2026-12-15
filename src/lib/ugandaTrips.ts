@@ -1,0 +1,168 @@
+/**
+ * Uganda trips (CSL): pure calculation helpers used by the Uganda Trips Report.
+ * No database access here, so everything can be tested on its own.
+ *
+ * Money rules
+ *  - Revenue          = weight (tons, csl_trips.net_tallage) x rate_per_ton
+ *  - Fuel             = CSL fuel is recorded once a day per truck (no trip link), so a fuel entry is
+ *                       counted against the Uganda trip of that truck whose date_loaded..date_delivered
+ *                       window contains the refuel date. A trip with no delivered date is counted up to today.
+ *                       If two trips of one truck contain the date (hand-over day), the later trip gets it.
+ *  - Trip profit      = revenue - fuel - driver allowance - border costs - other trip costs
+ *                       (monthly truck costs such as spares, tyres, salaries and insurance are NOT included)
+ */
+
+export const UGANDA_DESTINATIONS = ['Moroto', 'Tororo'];
+
+export interface UgandaFuelRow { vehicle_id: string | null; refuel_date: string; actual_litres: number | null; total_cost: number | null }
+
+export interface UgandaTripRow {
+  id: string;
+  loaded: string;
+  delivered: string | null;
+  inTransit: boolean;
+  days: number;
+  truckId: string;
+  truck: string;
+  driverId: string;
+  driver: string;
+  destination: string;
+  product: string;
+  deliveryNo: string;
+  tons: number;
+  rate: number;
+  revenue: number;
+  fuelLitres: number;
+  fuelCost: number;
+  allowance: number;
+  border: number;
+  other: number;
+  totalCost: number;
+  profit: number;
+}
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const dayMs = 86400000;
+const dayNumber = (iso: string): number => Math.floor(Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / dayMs);
+
+export function daysBetween(from: string | null | undefined, to: string | null | undefined): number {
+  if (!from || !to) return 0;
+  const d = dayNumber(to) - dayNumber(from);
+  return d > 0 ? d : 0;
+}
+
+export const tripRevenue = (tons: number, rate: number): number => Math.round(tons * rate * 100) / 100;
+
+/** Map of trip id -> fuel taken during that trip. */
+export function allocateFuel(trips: any[], fuel: UgandaFuelRow[], todayIso: string): Map<string, { litres: number; cost: number }> {
+  const out = new Map<string, { litres: number; cost: number }>();
+  const byTruck = new Map<string, any[]>();
+  for (const t of trips) {
+    if (!t.vehicle_id) continue;
+    const loaded = (t.date_loaded || t.trip_date || '').slice(0, 10);
+    if (!loaded) continue;
+    const list = byTruck.get(t.vehicle_id) || [];
+    list.push({ id: t.id, loaded, end: (t.date_delivered || todayIso).slice(0, 10) });
+    byTruck.set(t.vehicle_id, list);
+  }
+  for (const f of fuel) {
+    if (!f.vehicle_id || !f.refuel_date) continue;
+    const date = f.refuel_date.slice(0, 10);
+    const windows = (byTruck.get(f.vehicle_id) || []).filter(w => date >= w.loaded && date <= w.end);
+    if (!windows.length) continue;
+    windows.sort((a, b) => (a.loaded < b.loaded ? 1 : a.loaded > b.loaded ? -1 : 0)); // latest start first
+    const w = windows[0];
+    const cur = out.get(w.id) || { litres: 0, cost: 0 };
+    cur.litres += num(f.actual_litres);
+    cur.cost += num(f.total_cost);
+    out.set(w.id, cur);
+  }
+  return out;
+}
+
+export function buildTripRows(trips: any[], fuel: UgandaFuelRow[], todayIso: string): UgandaTripRow[] {
+  const fuelByTrip = allocateFuel(trips, fuel, todayIso);
+  return trips.map(t => {
+    const loaded = String(t.date_loaded || t.trip_date || '').slice(0, 10);
+    const delivered = t.date_delivered ? String(t.date_delivered).slice(0, 10) : null;
+    const tons = num(t.net_tallage);
+    const rate = num(t.rate_per_ton);
+    const revenue = tripRevenue(tons, rate);
+    const f = fuelByTrip.get(t.id) || { litres: 0, cost: 0 };
+    const allowance = num(t.driver_allowance);
+    const border = num(t.border_costs);
+    const other = num(t.other_trip_costs);
+    const totalCost = f.cost + allowance + border + other;
+    return {
+      id: t.id,
+      loaded,
+      delivered,
+      inTransit: !delivered,
+      days: daysBetween(loaded, delivered || todayIso),
+      truckId: t.vehicle_id || '',
+      truck: t.vehicle?.plate_number || '—',
+      driverId: t.driver_id || '',
+      driver: t.driver?.name || '—',
+      destination: (t.destination || '—').trim() || '—',
+      product: t.product || '',
+      deliveryNo: t.delivery_no || '',
+      tons,
+      rate,
+      revenue,
+      fuelLitres: f.litres,
+      fuelCost: f.cost,
+      allowance,
+      border,
+      other,
+      totalCost,
+      profit: revenue - totalCost,
+    };
+  }).sort((a, b) => (a.loaded < b.loaded ? 1 : a.loaded > b.loaded ? -1 : 0));
+}
+
+export interface UgandaSummary {
+  key: string;
+  trips: number;
+  inTransit: number;
+  tons: number;
+  /** days on the road, delivered trips only (trips still on the road are not averaged in) */
+  deliveredTrips: number;
+  deliveredDays: number;
+  revenue: number;
+  fuelLitres: number;
+  fuelCost: number;
+  allowance: number;
+  border: number;
+  other: number;
+  totalCost: number;
+  profit: number;
+}
+
+const emptySummary = (key: string): UgandaSummary => ({ key, trips: 0, inTransit: 0, tons: 0, deliveredTrips: 0, deliveredDays: 0, revenue: 0, fuelLitres: 0, fuelCost: 0, allowance: 0, border: 0, other: 0, totalCost: 0, profit: 0 });
+
+export const avgDays = (s: UgandaSummary): number => (s.deliveredTrips ? s.deliveredDays / s.deliveredTrips : 0);
+
+export function summarise(rows: UgandaTripRow[], keyOf: (r: UgandaTripRow) => string): UgandaSummary[] {
+  const map = new Map<string, UgandaSummary>();
+  for (const r of rows) {
+    const key = keyOf(r);
+    const s = map.get(key) || emptySummary(key);
+    s.trips += 1;
+    if (r.inTransit) s.inTransit += 1;
+    else { s.deliveredTrips += 1; s.deliveredDays += r.days; }
+    s.tons += r.tons; s.revenue += r.revenue;
+    s.fuelLitres += r.fuelLitres; s.fuelCost += r.fuelCost;
+    s.allowance += r.allowance; s.border += r.border; s.other += r.other;
+    s.totalCost += r.totalCost; s.profit += r.profit;
+    map.set(key, s);
+  }
+  return [...map.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
+}
+
+export function grandTotal(rows: UgandaTripRow[]): UgandaSummary {
+  return summarise(rows, () => 'TOTAL')[0] || emptySummary('TOTAL');
+}
