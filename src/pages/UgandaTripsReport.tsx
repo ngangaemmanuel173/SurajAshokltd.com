@@ -6,7 +6,7 @@ import { StatCard } from '@/components/StatCard';
 import { LoadingSpinner, EmptyState, ErrorState } from '@/components/Shared';
 import { useToast } from '@/components/Toast';
 import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
-import { buildTripRows, summarise, grandTotal, avgDays, type UgandaFuelRow, type UgandaSummary, type UgandaTripRow } from '@/lib/ugandaTrips';
+import { buildTripRows, summarise, grandTotal, avgDays, revenueByTruck, type UgandaFuelRow, type UgandaSummary, type UgandaTripRow } from '@/lib/ugandaTrips';
 
 type View = 'destination' | 'truck' | 'driver' | 'trips';
 const VIEWS: { id: View; label: string }[] = [
@@ -31,17 +31,37 @@ interface TableModel {
   profitCol: number;
 }
 
-const SUMMARY_HEADERS = (label: string) => [label, 'Trips', 'On the road', 'Tons', 'Avg days', 'Revenue', 'Fuel (L)', 'Fuel cost', 'Driver allowances', 'Border costs', 'Other costs', 'Total cost', 'Profit'];
-const summaryRow = (label: string, s: UgandaSummary): (string | number)[] =>
-  [label, s.trips, s.inTransit, s.tons, avgDays(s), s.revenue, s.fuelLitres, s.fuelCost, s.allowance, s.border, s.other, s.totalCost, s.profit];
+const COST_HEADERS = ['Fuel (L)', 'Fuel cost', 'Driver allowances', 'Border costs', 'Other costs', 'Total cost'];
+const costCells = (s: UgandaSummary) => [s.fuelLitres, s.fuelCost, s.allowance, s.border, s.other, s.totalCost];
 
+/** Destination and driver views: no revenue or profit (revenue is typed per truck per month on the Revenue tab). */
 function summaryTable(label: string, rows: UgandaTripRow[], keyOf: (r: UgandaTripRow) => string): TableModel {
   const groups = summarise(rows, keyOf);
   const t = grandTotal(rows);
+  const line = (l: string, g: UgandaSummary) => [l, g.trips, g.inTransit, g.tons, avgDays(g), ...costCells(g)];
   return {
-    headers: SUMMARY_HEADERS(label),
-    body: groups.map(g => summaryRow(g.key, g)),
-    total: summaryRow('TOTAL', t),
+    headers: [label, 'Trips', 'On the road', 'Tons', 'Avg days', ...COST_HEADERS],
+    body: groups.map(g => line(g.key, g)),
+    total: line('TOTAL', t),
+    firstNumCol: 1,
+    decimalCols: { 3: 2, 4: 1 },
+    profitCol: -1,
+  };
+}
+
+/** Truck view: adds the truck's revenue from the Revenue tab and the profit worked out from it. */
+function truckTable(rows: UgandaTripRow[], revenue: Map<string, number>, showRevenue: boolean): TableModel {
+  const idOf = new Map(rows.map(r => [r.truck, r.truckId]));
+  const groups = summarise(rows, r => r.truck);
+  const t = grandTotal(rows);
+  const rev = (g: UgandaSummary) => (showRevenue ? (revenue.get(idOf.get(g.key) || '') || 0) : null);
+  const line = (l: string, g: UgandaSummary, r: number | null): (string | number)[] =>
+    [l, g.trips, g.inTransit, g.tons, avgDays(g), r === null ? '—' : r, ...costCells(g), r === null ? '—' : r - g.totalCost];
+  const totalRev = showRevenue ? groups.reduce((a, g) => a + (rev(g) || 0), 0) : null;
+  return {
+    headers: ['Truck', 'Trips', 'On the road', 'Tons', 'Avg days', 'Revenue', ...COST_HEADERS, 'Profit'],
+    body: groups.map(g => line(g.key, g, rev(g))),
+    total: line('TOTAL', t, totalRev),
     firstNumCol: 1,
     decimalCols: { 3: 2, 4: 1 },
     profitCol: 12,
@@ -51,12 +71,12 @@ function summaryTable(label: string, rows: UgandaTripRow[], keyOf: (r: UgandaTri
 function tripsTable(rows: UgandaTripRow[]): TableModel {
   const t = grandTotal(rows);
   return {
-    headers: ['Loaded', 'Delivered', 'Truck', 'Driver', 'Destination', 'Delivery no.', 'Days', 'Tons', 'Rate / ton', 'Revenue', 'Fuel (L)', 'Fuel cost', 'Driver allowance', 'Border costs', 'Other costs', 'Total cost', 'Profit'],
-    body: rows.map(r => [niceDate(r.loaded), r.delivered ? niceDate(r.delivered) : 'On the road', r.truck, r.driver, r.destination, r.deliveryNo || '—', r.days, r.tons, r.rate, r.revenue, r.fuelLitres, r.fuelCost, r.allowance, r.border, r.other, r.totalCost, r.profit]),
-    total: ['TOTAL', '', '', '', '', '', '', t.tons, '', t.revenue, t.fuelLitres, t.fuelCost, t.allowance, t.border, t.other, t.totalCost, t.profit],
+    headers: ['Loaded', 'Delivered', 'Truck', 'Driver', 'Destination', 'Delivery no.', 'Days', 'Tons', 'Fuel (L)', 'Fuel cost', 'Driver allowance', 'Border costs', 'Other costs', 'Total cost'],
+    body: rows.map(r => [niceDate(r.loaded), r.delivered ? niceDate(r.delivered) : 'On the road', r.truck, r.driver, r.destination, r.deliveryNo || '—', r.days, r.tons, r.fuelLitres, r.fuelCost, r.allowance, r.border, r.other, r.totalCost]),
+    total: ['TOTAL', '', '', '', '', '', '', t.tons, t.fuelLitres, t.fuelCost, t.allowance, t.border, t.other, t.totalCost],
     firstNumCol: 6,
     decimalCols: { 7: 2 },
-    profitCol: 16,
+    profitCol: -1,
   };
 }
 
@@ -73,6 +93,7 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
   const [error, setError] = useState<string | null>(null);
   const [trips, setTrips] = useState<any[]>([]);
   const [fuel, setFuel] = useState<UgandaFuelRow[]>([]);
+  const [revRows, setRevRows] = useState<{ vehicle_id: string | null; amount: number }[]>([]);
   const [exporting, setExporting] = useState(false);
 
   const load = useCallback(async () => {
@@ -83,14 +104,14 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
       .order('trip_date', { ascending: false }).range(0, 4999);
     if (tr.error) {
       setError(/region|column/i.test(tr.error.message) ? `The CSL Uganda fields are not in the database yet. Run the migration 20261215090000_csl_uganda_trips.sql in Supabase. (${tr.error.message})` : tr.error.message);
-      setTrips([]); setFuel([]); setLoading(false); return;
+      setTrips([]); setFuel([]); setRevRows([]); setLoading(false); return;
     }
     const list = (tr.data as any[]) || [];
     setTrips(list);
 
     // CSL fuel is one entry per truck per day: fetch the entries inside the trips' loaded..delivered windows
     const ids = [...new Set(list.map(t => t.vehicle_id).filter(Boolean))] as string[];
-    if (!ids.length) { setFuel([]); setLoading(false); return; }
+    if (!ids.length) { setFuel([]); setRevRows([]); setLoading(false); return; }
     const starts = list.map(t => String(t.date_loaded || t.trip_date).slice(0, 10)).sort();
     const ends = list.map(t => String(t.date_delivered || localIso(new Date())).slice(0, 10)).sort();
     const fr = await supabase.from('sub_account_fuel')
@@ -99,6 +120,13 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
       .gte('refuel_date', starts[0]).lte('refuel_date', ends[ends.length - 1]).range(0, 4999);
     if (fr.error) { showToast(`Fuel could not be loaded: ${fr.error.message}`, 'error'); setFuel([]); }
     else setFuel((fr.data as UgandaFuelRow[]) || []);
+
+    // Revenue is typed by Sales & Reports on the Revenue tab: one figure per truck per month (period = first day of the month)
+    const rv = await supabase.from('truck_revenue')
+      .select('vehicle_id, amount')
+      .in('vehicle_id', ids).gte('period', `${from.slice(0, 7)}-01`).lte('period', to).range(0, 4999);
+    if (rv.error) { showToast(`Revenue could not be loaded: ${rv.error.message}`, 'error'); setRevRows([]); }
+    else setRevRows((rv.data as any[]) || []);
     setLoading(false);
   }, [from, to, showToast]);
 
@@ -112,12 +140,16 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
     (destination === 'all' || r.destination === destination) && (truck === 'all' || r.truckId === truck) && (driver === 'all' || r.driverId === driver)), [allRows, destination, truck, driver]);
 
   const t = useMemo(() => grandTotal(rows), [rows]);
+  // revenue belongs to the truck, not to a destination or driver, so it is only shown when those filters are off
+  const showRevenue = destination === 'all' && driver === 'all';
+  const revenue = useMemo(() => revenueByTruck(revRows), [revRows]);
+  const totalRevenue = useMemo(() => [...new Set(rows.map(r => r.truckId))].reduce((a, id) => a + (revenue.get(id) || 0), 0), [rows, revenue]);
   const table = useMemo<TableModel>(() => {
     if (view === 'destination') return summaryTable('Destination', rows, r => r.destination);
-    if (view === 'truck') return summaryTable('Truck', rows, r => r.truck);
+    if (view === 'truck') return truckTable(rows, revenue, showRevenue);
     if (view === 'driver') return summaryTable('Driver', rows, r => r.driver);
     return tripsTable(rows);
-  }, [view, rows]);
+  }, [view, rows, revenue, showRevenue]);
 
   const buildExport = (): ExportTable => {
     const viewLabel = VIEWS.find(v => v.id === view)!.label;
@@ -132,8 +164,8 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
       headers: table.headers, body: table.body, total: table.total,
       firstNumCol: table.firstNumCol, profitCol: table.profitCol, decimalCols: table.decimalCols,
       notes: [
-        'Revenue = tons x rate per ton. Fuel = the truck\'s daily fuel entries from the date loaded to the date delivered. Profit = revenue - fuel - driver allowances - border costs - other trip costs.',
-        'Profit shown is before monthly truck costs (spares, tyres, salaries, insurance, loans). Trips still on the road are counted up to today and are not in the average days.',
+        'Revenue is the figure Sales & Reports entered on the Revenue tab for the truck (whole months, tax inclusive), shown in the By truck view only. Profit = revenue - fuel - driver allowances - border costs - other trip costs.',
+        'Fuel = the truck\'s daily fuel entries from the date loaded to the date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans). Trips still on the road are counted up to today and are not in the average days.',
       ],
     };
   };
@@ -175,9 +207,9 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
           <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <StatCard label={t.inTransit ? `Trips (${t.inTransit} on the road)` : 'Trips'} value={String(t.trips)} icon={<RouteIcon className="h-5 w-5" />} color="blue" />
             <StatCard label="Tons carried" value={dec(t.tons, 1)} icon={<Scale className="h-5 w-5" />} color="slate" />
-            <StatCard label="Revenue (KES)" value={money(t.revenue)} icon={<Banknote className="h-5 w-5" />} color="emerald" />
+            <StatCard label="Revenue (KES)" value={showRevenue ? money(totalRevenue) : '—'} icon={<Banknote className="h-5 w-5" />} color="emerald" />
             <StatCard label="Trip costs (KES)" value={money(t.totalCost)} icon={<Receipt className="h-5 w-5" />} color="amber" />
-            <StatCard label="Trip profit (KES)" value={money(t.profit)} icon={<TrendingUp className="h-5 w-5" />} color={t.profit < 0 ? 'rose' : 'emerald'} />
+            <StatCard label="Profit (KES)" value={showRevenue ? money(totalRevenue - t.totalCost) : '—'} icon={<TrendingUp className="h-5 w-5" />} color={showRevenue && totalRevenue - t.totalCost < 0 ? 'rose' : 'emerald'} />
             <StatCard label="Avg days per trip" value={t.deliveredTrips ? dec(avgDays(t), 1) : '—'} icon={<Clock className="h-5 w-5" />} color="blue" />
           </div>
 
@@ -195,17 +227,17 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
               <tbody>
                 {table.body.map((r, ri) => (
                   <tr key={ri}>{r.map((v, i) => (
-                    <td key={i} className={`${i >= table.firstNumCol ? 'text-right' : 'font-medium text-slate-800'} ${i === table.profitCol ? (Number(v) < 0 ? 'font-bold text-red-700' : 'font-bold text-emerald-700') : ''}`}>{cell(v, i)}</td>
+                    <td key={i} className={`${i >= table.firstNumCol ? 'text-right' : 'font-medium text-slate-800'} ${i === table.profitCol && typeof v === 'number' ? (Number(v) < 0 ? 'font-bold text-red-700' : 'font-bold text-emerald-700') : ''}`}>{cell(v, i)}</td>
                   ))}</tr>
                 ))}
                 <tr className="bg-slate-50 font-bold">{table.total.map((v, i) => (
-                  <td key={i} className={`${i >= table.firstNumCol ? 'text-right' : ''} ${i === table.profitCol ? (Number(v) < 0 ? 'text-red-700' : 'text-emerald-700') : ''}`}>{cell(v, i)}</td>
+                  <td key={i} className={`${i >= table.firstNumCol ? 'text-right' : ''} ${i === table.profitCol && typeof v === 'number' ? (Number(v) < 0 ? 'text-red-700' : 'text-emerald-700') : ''}`}>{cell(v, i)}</td>
                 ))}</tr>
               </tbody>
             </table>
           </div>
           <p className="text-xs text-slate-500">
-            Trips are counted in the period they were loaded. Fuel is the truck's daily fuel entries between date loaded and date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans).
+            Trips are counted in the period they were loaded. Revenue comes from the Revenue tab (one figure per truck per month, entered by Sales & Reports) and counts whole months, so it appears per truck only, and is hidden when a destination or driver filter is on. If a truck also does local runs, its Revenue tab figure includes them. Fuel is the truck's daily fuel entries between date loaded and date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans).
           </p>
         </>
       )}
