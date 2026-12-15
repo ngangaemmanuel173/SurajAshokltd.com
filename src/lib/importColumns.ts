@@ -9,6 +9,13 @@ export const CSL_TRIP_COLUMNS = [
   'departure_point', 'destination', 'net_tallage',
 ];
 
+// CSL Uganda trips (Moroto, Tororo ...). Every row is saved as a Uganda trip; trip_date is set from date_loaded.
+// date_delivered may be blank while the truck is still on the road. Money columns are KES.
+export const UGANDA_TRIP_COLUMNS = [
+  'date_loaded', 'date_delivered', 'truck_plate', 'driver_name', 'product', 'delivery_no',
+  'departure_point', 'destination', 'net_tallage', 'rate_per_ton', 'driver_allowance', 'border_costs', 'other_trip_costs',
+];
+
 // Tarmal and PN Mashru share the long-distance trips form.
 export const LONG_TRIP_COLUMNS = [
   'trip_date', 'truck_plate', 'driver_name', 'departure_point', 'destination',
