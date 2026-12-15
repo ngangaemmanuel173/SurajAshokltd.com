@@ -121,8 +121,8 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
     if (fr.error) { showToast(`Fuel could not be loaded: ${fr.error.message}`, 'error'); setFuel([]); }
     else setFuel((fr.data as UgandaFuelRow[]) || []);
 
-    // Revenue is typed by Sales & Reports on the Revenue tab: one figure per truck per month (period = first day of the month)
-    const rv = await supabase.from('truck_revenue')
+    // Uganda revenue is typed by Sales & Reports on the Revenue tab (Revenue for: Uganda trips), per truck and month (period = first day of the month)
+    const rv = await supabase.from('uganda_truck_revenue')
       .select('vehicle_id, amount')
       .in('vehicle_id', ids).gte('period', `${from.slice(0, 7)}-01`).lte('period', to).range(0, 4999);
     if (rv.error) { showToast(`Revenue could not be loaded: ${rv.error.message}`, 'error'); setRevRows([]); }
@@ -164,7 +164,7 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
       headers: table.headers, body: table.body, total: table.total,
       firstNumCol: table.firstNumCol, profitCol: table.profitCol, decimalCols: table.decimalCols,
       notes: [
-        'Revenue is the figure Sales & Reports entered on the Revenue tab for the truck (whole months, tax inclusive), shown in the By truck view only. Profit = revenue - fuel - driver allowances - border costs - other trip costs.',
+        'Revenue is the Uganda revenue Sales & Reports entered on the Revenue tab for the truck (whole months, tax inclusive), shown in the By truck view only. Profit = revenue - fuel - driver allowances - border costs - other trip costs.',
         'Fuel = the truck\'s daily fuel entries from the date loaded to the date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans). Trips still on the road are counted up to today and are not in the average days.',
       ],
     };
@@ -237,7 +237,7 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
             </table>
           </div>
           <p className="text-xs text-slate-500">
-            Trips are counted in the period they were loaded. Revenue comes from the Revenue tab (one figure per truck per month, entered by Sales & Reports) and counts whole months, so it appears per truck only, and is hidden when a destination or driver filter is on. If a truck also does local runs, its Revenue tab figure includes them. Fuel is the truck's daily fuel entries between date loaded and date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans).
+            Trips are counted in the period they were loaded. Revenue is the Uganda revenue entered on the Revenue tab (Revenue for: Uganda trips) per truck and month, so local runs are not included. It counts whole months, appears per truck only, and is hidden when a destination or driver filter is on. Fuel is the truck's daily fuel entries between date loaded and date delivered. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans).
           </p>
         </>
       )}
