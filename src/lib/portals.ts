@@ -13,6 +13,7 @@ export type TabId =
   | 'tyres'
   | 'allowances'
   | 'cost-reports'
+  | 'uganda-trips'
   | 'spares-mcl'
   | 'spares-csl'
   | 'spares-pn_mashru'
@@ -98,6 +99,7 @@ export function getTabsForPortal(slug: SubAccount, role?: string | null): TabCon
   if (role === 'reports_clerk') {
     return [
       { id: 'cost-reports', label: 'Reports & Costs', icon: 'FileText' },
+      { id: 'uganda-trips', label: 'Uganda Trips (CSL)', icon: 'Globe' },
       { id: 'spare-parts', label: 'Spares (edit)', icon: 'Wrench' },
       { id: 'tyres', label: 'Tyres (edit)', icon: 'Disc' },
     ];
@@ -119,6 +121,7 @@ export function getTabsForPortal(slug: SubAccount, role?: string | null): TabCon
       { id: 'compliance', label: 'Compliance', icon: 'ShieldCheck' },
       { id: 'reports', label: 'Reports', icon: 'FileText' },
       { id: 'cost-reports', label: 'Reports & Costs', icon: 'FileText' },
+      { id: 'uganda-trips', label: 'Uganda Trips (CSL)', icon: 'Globe' },
     ];
   }
   // Operations login: trips, fuel, driver allowances, compliance and the remaining pages, no spares / reports
@@ -153,6 +156,7 @@ export function getTabsForPortal(slug: SubAccount, role?: string | null): TabCon
       { id: 'compliance', label: 'Compliance', icon: 'ShieldCheck' },
       { id: 'reports', label: 'Reports', icon: 'FileText' },
       { id: 'cost-reports', label: 'Cost Reports', icon: 'FileText' },
+      { id: 'uganda-trips', label: 'Uganda Trips (CSL)', icon: 'Globe' },
     ];
   }
 
@@ -171,6 +175,8 @@ export function getTabsForPortal(slug: SubAccount, role?: string | null): TabCon
     { id: 'compliance', label: 'Compliance', icon: 'ShieldCheck' },
     { id: 'reports', label: 'Reports', icon: 'FileText' },
     { id: 'cost-reports', label: 'Cost Reports', icon: 'FileText' },
+    // CSL's Uganda trips report (corporate admin browsing the CSL portal)
+    ...(slug === 'csl' ? [{ id: 'uganda-trips' as TabId, label: 'Uganda Trips', icon: 'Globe' }] : []),
   ];
 }
 
