@@ -13,6 +13,7 @@ import { BulkImportModal } from '@/components/BulkImportModal';
 import { planTripMerge, applyTripPlan, isValidIsoDay } from '@/lib/mergeImport';
 import { CSL_TRIP_COLUMNS, LONG_TRIP_COLUMNS, TARMAL_TRIP_COLUMNS } from '@/lib/importColumns';
 import { resolveNamesToIds } from '@/lib/importLookups';
+import { UGANDA_DESTINATIONS, daysBetween, tripRevenue } from '@/lib/ugandaTrips';
 
 // Material source abbreviations used in MCL
 const SOURCES: Record<string, string> = {
@@ -81,6 +82,12 @@ type FormState = {
   product: string;
   net_weight: string;
   distance_km: string;
+  // CSL: local trip or a long-distance Uganda trip
+  region: 'local' | 'uganda';
+  rate_per_ton: string;
+  driver_allowance: string;
+  border_costs: string;
+  other_trip_costs: string;
 };
 
 const emptyForm = (): FormState => ({
@@ -102,6 +109,11 @@ const emptyForm = (): FormState => ({
   product: '',
   net_weight: '',
   distance_km: '',
+  region: 'local',
+  rate_per_ton: '',
+  driver_allowance: '',
+  border_costs: '',
+  other_trip_costs: '',
 });
 
 export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | null; portalColor: string }) {
@@ -186,7 +198,14 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
       product: t.product || t.item || '',
       net_weight: t.net_tallage ? String(t.net_tallage) : '',
       distance_km: t.distance_km != null ? String(t.distance_km) : '',
+      region: t.region === 'uganda' ? 'uganda' : 'local',
+      rate_per_ton: t.rate_per_ton != null ? String(t.rate_per_ton) : '',
+      driver_allowance: t.driver_allowance != null ? String(t.driver_allowance) : '',
+      border_costs: t.border_costs != null ? String(t.border_costs) : '',
+      other_trip_costs: t.other_trip_costs != null ? String(t.other_trip_costs) : '',
     });
+    // a Uganda trip that is still on the road has no delivered date
+    if (t.region === 'uganda' && !t.date_delivered) setForm(f => ({ ...f, date_delivered: '' }));
     setEditId(t.id);
     setModalOpen(true);
   };
@@ -217,6 +236,27 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
       payload.product = form.product;
       payload.delivery_no = form.delivery_no;
       payload.net_tallage = Number(form.net_weight) || 0;
+      payload.region = form.region;
+      const money = (v: string) => (v !== '' ? Number(v) || 0 : null);
+      if (form.region === 'uganda') {
+        if (!form.vehicle_id) { setSaving(false); return showToast('Select the truck for this Uganda trip', 'error'); }
+        if (!form.delivery_to.trim()) { setSaving(false); return showToast('Select the destination (Moroto, Tororo ...)', 'error'); }
+        if (!form.date_loaded) { setSaving(false); return showToast('Enter the date loaded', 'error'); }
+        if (form.date_delivered && form.date_delivered < form.date_loaded) { setSaving(false); return showToast('Date delivered cannot be before date loaded', 'error'); }
+        payload.trip_date = form.date_loaded; // reports and filters use the loaded date
+        payload.date_loaded = form.date_loaded;
+        payload.date_delivered = form.date_delivered || null;
+        payload.days_taken = form.date_delivered ? daysBetween(form.date_loaded, form.date_delivered) : null;
+        payload.status = form.date_delivered ? 'completed' : 'in_transit';
+        payload.rate_per_ton = money(form.rate_per_ton);
+        payload.driver_allowance = money(form.driver_allowance);
+        payload.border_costs = money(form.border_costs);
+        payload.other_trip_costs = money(form.other_trip_costs);
+      } else {
+        // switching a trip back to local clears the Uganda-only fields
+        payload.date_loaded = null; payload.date_delivered = null; payload.days_taken = null;
+        payload.rate_per_ton = null; payload.driver_allowance = null; payload.border_costs = null; payload.other_trip_costs = null;
+      }
     } else if (isLongDistance) {
       payload.departure_point = form.from_location;
       payload.destination = form.delivery_to;
@@ -298,6 +338,7 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
                 <th>Name (Driver)</th>
                 <th>Product</th>
                 <th>Delivery No.</th>
+                <th>Region</th>
                 <th>From</th>
                 <th>To</th>
                 <th>Weight (T)</th>
@@ -313,12 +354,17 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
                   <td className="font-semibold text-slate-800">{t.driver?.name || '—'}</td>
                   <td className="text-slate-700 font-medium">{t.product || '—'}</td>
                   <td className="text-slate-600 font-mono">{t.delivery_no || '—'}</td>
+                  <td>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${t.region === 'uganda' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
+                      {t.region === 'uganda' ? 'Uganda' : 'Local'}
+                    </span>
+                  </td>
                   <td className="text-slate-600">{t.departure_point || '—'}</td>
                   <td className="text-slate-600">{t.destination || '—'}</td>
                   <td className="font-semibold text-emerald-700">{Number(t.net_tallage || 0).toFixed(2)} T</td>
                   <td>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-emerald-100 text-emerald-700">
-                      {t.status || 'completed'}
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${t.status === 'in_transit' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>
+                      {t.status === 'in_transit' ? 'In transit' : (t.status || 'completed')}
                     </span>
                   </td>
                   <td>
@@ -426,10 +472,37 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
         <div className="space-y-6 max-h-[75vh] overflow-y-auto p-1">
           {isCSL ? (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="label">Date *</label>
-                <input type="date" className="input" value={form.trip_date} onChange={e => setForm({ ...form, trip_date: e.target.value })} />
+              <div className="sm:col-span-2">
+                <label className="label">Trip type *</label>
+                <div className="flex gap-2">
+                  {(['local', 'uganda'] as const).map(r => (
+                    <button key={r} type="button"
+                      onClick={() => setForm(f => ({ ...f, region: r, date_delivered: r === 'uganda' && f.region !== 'uganda' ? '' : f.date_delivered }))}
+                      className={`px-4 py-2 rounded-lg text-sm font-semibold border transition-colors ${form.region === r ? 'text-white border-transparent' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}
+                      style={form.region === r ? { background: portalColor } : undefined}>
+                      {r === 'local' ? 'Local trip' : 'Uganda trip'}
+                    </button>
+                  ))}
+                </div>
               </div>
+              {form.region === 'uganda' ? (
+                <>
+                  <div>
+                    <label className="label">Date loaded *</label>
+                    <input type="date" className="input" value={form.date_loaded} onChange={e => setForm({ ...form, date_loaded: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="label">Date delivered</label>
+                    <input type="date" className="input" value={form.date_delivered} onChange={e => setForm({ ...form, date_delivered: e.target.value })} />
+                    <p className="mt-1 text-[11px] text-slate-500">Leave blank while the truck is still on the road.</p>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label className="label">Date *</label>
+                  <input type="date" className="input" value={form.trip_date} onChange={e => setForm({ ...form, trip_date: e.target.value })} />
+                </div>
+              )}
               <div>
                 <label className="label">Truck *</label>
                 <select className="input" value={form.vehicle_id} onChange={e => setForm({ ...form, vehicle_id: e.target.value })}>
@@ -457,13 +530,44 @@ export function SubAccountTrips({ mclArea, portalColor }: { mclArea: MCLArea | n
                 <input type="text" className="input" placeholder="Origin" value={form.from_location} onChange={e => setForm({ ...form, from_location: e.target.value })} />
               </div>
               <div>
-                <label className="label">To (Destination)</label>
-                <input type="text" className="input" placeholder="Destination" value={form.delivery_to} onChange={e => setForm({ ...form, delivery_to: e.target.value })} />
+                <label className="label">To (Destination){form.region === 'uganda' ? ' *' : ''}</label>
+                {form.region === 'uganda' ? (
+                  <select className="input" value={form.delivery_to} onChange={e => setForm({ ...form, delivery_to: e.target.value })}>
+                    <option value="">Select destination</option>
+                    {[...UGANDA_DESTINATIONS, ...(form.delivery_to && !UGANDA_DESTINATIONS.includes(form.delivery_to) ? [form.delivery_to] : [])].map(d => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                ) : (
+                  <input type="text" className="input" placeholder="Destination" value={form.delivery_to} onChange={e => setForm({ ...form, delivery_to: e.target.value })} />
+                )}
               </div>
               <div>
                 <label className="label">Weight (Tons)</label>
                 <input type="number" step="0.01" className="input" placeholder="Weight in Tons" value={form.net_weight} onChange={e => setForm({ ...form, net_weight: e.target.value })} />
               </div>
+              {form.region === 'uganda' && (
+                <>
+                  <div>
+                    <label className="label">Rate per ton (KES)</label>
+                    <input type="number" min="0" step="0.01" className="input" placeholder="KES per ton" value={form.rate_per_ton} onChange={e => setForm({ ...form, rate_per_ton: e.target.value })} />
+                  </div>
+                  <div className="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm text-slate-700">
+                    Trip revenue: <span className="font-bold text-slate-900">KES {tripRevenue(Number(form.net_weight) || 0, Number(form.rate_per_ton) || 0).toLocaleString('en-KE')}</span>
+                    <span className="text-xs text-slate-500"> (weight x rate per ton)</span>
+                  </div>
+                  <div>
+                    <label className="label">Driver allowance (KES)</label>
+                    <input type="number" min="0" step="0.01" className="input" placeholder="Allowance for this driver" value={form.driver_allowance} onChange={e => setForm({ ...form, driver_allowance: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="label">Border / transit costs (KES)</label>
+                    <input type="number" min="0" step="0.01" className="input" placeholder="Border fees" value={form.border_costs} onChange={e => setForm({ ...form, border_costs: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="label">Other trip costs (KES)</label>
+                    <input type="number" min="0" step="0.01" className="input" placeholder="Tolls, loading, etc." value={form.other_trip_costs} onChange={e => setForm({ ...form, other_trip_costs: e.target.value })} />
+                  </div>
+                </>
+              )}
             </div>
           ) : isLongDistance ? (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
