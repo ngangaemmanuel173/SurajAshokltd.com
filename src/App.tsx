@@ -34,6 +34,7 @@ import { portalFromPath, slugFromPath, PORTALS, TabId, SubAccount, getTabsForPor
 import { isClerk } from '@/types';
 import { DriverAllowancesPage } from '@/pages/DriverAllowancesPage';
 import { CostReportsPage } from '@/pages/CostReportsPage';
+import { UgandaTripsReport } from '@/pages/UgandaTripsReport';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -175,6 +176,7 @@ function AppContent() {
     if (clerk) {
       switch (currentTab) {
         case 'cost-reports': return <CostReportsPage portalColor={portal.color} />;
+        case 'uganda-trips': return <SubAccountScope sub="csl"><UgandaTripsReport portalColor={PORTALS.csl.color} /></SubAccountScope>;
         case 'spare-parts': return <SparePartsV2 mclArea={null} portalColor={portal.color} />;
         case 'tyres': return <TyresPage mclArea={null} portalColor={portal.color} />;
         default: return null;
@@ -204,6 +206,7 @@ function AppContent() {
         case 'compliance': return <CompliancePageFull mclArea={null} portalColor={portal.color} isMaster />;
         case 'reports': return <MasterReportsPage portalColor={portal.color} />;
         case 'cost-reports': return <CostReportsPage portalColor={portal.color} />;
+        case 'uganda-trips': return <SubAccountScope sub="csl"><UgandaTripsReport portalColor={PORTALS.csl.color} /></SubAccountScope>;
         default: return <OverviewPage color={portal.color} />;
       }
     }
@@ -219,6 +222,7 @@ function AppContent() {
         return <SubAccountFuel mclArea={null} portalColor={portal.color} />;
       case 'allowances': return <DriverAllowancesPage portalColor={portal.color} subAccount={portal.slug} />;
       case 'cost-reports': return <CostReportsPage portalColor={portal.color} lockedSubAccount={portal.slug} />;
+      case 'uganda-trips': return <UgandaTripsReport portalColor={portal.color} />;
       case 'tallies': return <SubAccountTallies mclArea={null} portalColor={portal.color} />;
       case 'drivers': return <DriversPage portalColor={portal.color} />;
       case 'vehicles': return <VehiclesPage portalColor={portal.color} />;
