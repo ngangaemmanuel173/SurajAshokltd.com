@@ -16,6 +16,10 @@ interface BulkImportModalProps {
   sampleColumns: string[];
   /** Optional example row for the template (same order as sampleColumns) */
   sampleRow?: string[];
+  /** Optional file name for the downloaded template (without .xlsx). Default: <table>_template */
+  templateFileName?: string;
+  /** Optional heading for the import window */
+  title?: string;
   /** Optional per-row clean-up before insert. Return null to skip the row. */
   transformRecord?: (record: Record<string, any>) => Record<string, any> | null;
   /** Optional custom insert (e.g. Tyres: skips serials that already exist and writes history). Replaces the plain insert. */
@@ -86,6 +90,8 @@ export function BulkImportModal({
   subAccount,
   sampleColumns,
   sampleRow,
+  templateFileName,
+  title,
   transformRecord,
   insertRecord,
   planRecord,
@@ -112,7 +118,7 @@ export function BulkImportModal({
 
   // 1. Download Excel template
   const downloadTemplate = () => {
-    downloadXlsx(`${tableName}_template.xlsx`, sampleColumns, sampleRow);
+    downloadXlsx(`${templateFileName ?? `${tableName}_template`}.xlsx`, sampleColumns, sampleRow);
     showToast('Template downloaded successfully', 'success');
   };
 
@@ -382,7 +388,7 @@ export function BulkImportModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/50">
           <div>
             <h3 className="text-lg font-bold text-slate-800 uppercase tracking-wide">
-              Bulk Import — {tableName.replace(/_/g, ' ')}
+              {title ?? `Bulk Import — ${tableName.replace(/_/g, ' ')}`}
             </h3>
             <p className="text-xs text-slate-500">Download the template, fill it out, and upload your Excel file.</p>
           </div>
