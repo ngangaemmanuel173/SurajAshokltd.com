@@ -795,7 +795,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
           {view === 'employment' && costPanel('employment')}
           {view === 'overhead' && costPanel('overhead')}
           {view === 'miscellaneous' && costPanel('miscellaneous')}
-          {view === 'companyfuel' && <CompanyFuelPanel fromM={fromM} toM={toM} portalColor={portalColor} who={who} lockedSubAccount={lockedSubAccount} toast={toast} />}
+          {view === 'companyfuel' && <CompanyFuelPanel portalColor={portalColor} who={who} lockedSubAccount={lockedSubAccount} toast={toast} />}
         </>
       )}
 
