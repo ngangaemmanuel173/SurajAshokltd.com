@@ -1,6 +1,8 @@
 // Shared helpers for the MCL monthly Trips and Fuel grids.
 // Mirrors the formulas in the MCL workbook (one sheet per truck).
 
+import { MCL_REVENUE_VAT_MULTIPLIER } from '@/lib/vat';
+
 export const TRIP_NUMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const;
 export const SOURCE_CODES = ['M', 'G', 'N', 'R', 'S', 'T', 'SSP'] as const;
 
@@ -100,18 +102,19 @@ export function tripsOfDay(d: DayTrips) {
 export type FuelOverride = Record<string, number>;
 
 export function dayTotals(d: DayTrips, date: string, rates: McRate[], override: FuelOverride = {}) {
-  let trips = 0, kg = 0, revenue = 0, plannedLitres = 0;
+  let trips = 0, kg = 0, revenueExVat = 0, plannedLitres = 0;
   const bySource: Record<string, number> = {};
   for (const n of tripsOfDay(d)) {
     const code = d.sources[n] || 'M';
     const r = rateFor(rates, code, date);
     trips += 1;
     kg += d.weights[n];
-    revenue += (d.weights[n] / 1000) * (r?.rate_per_ton ?? 0);
+    revenueExVat += (d.weights[n] / 1000) * (r?.rate_per_ton ?? 0);
     plannedLitres += override[code] ?? r?.fuel_litres ?? 0;
     bySource[code] = (bySource[code] || 0) + 1;
   }
-  return { trips, tons: kg / 1000, revenue, plannedLitres, bySource };
+  // revenue includes the MCL revenue VAT (16%); revenueExVat is weight x rate only
+  return { trips, tons: kg / 1000, revenue: revenueExVat * MCL_REVENUE_VAT_MULTIPLIER, revenueExVat, plannedLitres, bySource };
 }
 
 // ---------------------------------------------------------------- fuel running balance
