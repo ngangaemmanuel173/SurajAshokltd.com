@@ -29,6 +29,12 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
   toast: (m: string, t?: 'success' | 'error') => void;
 }) {
   const [loading, setLoading] = useState(true);
+  // own period filter: a month, or any From / To dates (starts from the page's month filter)
+  const [from, setFrom] = useState(`${fromM}-01`);
+  const [to, setTo] = useState(endOfMonth(toM));
+  useEffect(() => { setFrom(`${fromM}-01`); setTo(endOfMonth(toM)); }, [fromM, toM]);
+  const sameMonth = from.slice(0, 7) === to.slice(0, 7) && from === `${from.slice(0, 7)}-01` && to === endOfMonth(from.slice(0, 7));
+  const pickMonth = (ym: string) => { if (!ym) return; setFrom(`${ym}-01`); setTo(endOfMonth(ym)); };
   const [cars, setCars] = useState<{ id: string; plate: string }[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [missingTable, setMissingTable] = useState(false);
@@ -44,7 +50,7 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
 
   const load = useCallback(async () => {
     setLoading(true);
-    const start = `${fromM}-01`, end = endOfMonth(toM);
+    const start = from, end = to;
     let vq = supabase.from('vehicles').select('id, plate_number, sub_account').order('plate_number');
     if (lockedSubAccount) vq = vq.eq('sub_account', lockedSubAccount);
     const veh = await vq;
@@ -75,7 +81,7 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
     ].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate));
     setRows(out);
     setLoading(false);
-  }, [fromM, toM, lockedSubAccount, toast]);
+  }, [from, to, lockedSubAccount, toast]);
   useEffect(() => { load(); }, [load]);
 
   const shown = useMemo(() => rows.filter(r => (carFilter === 'all' || r.vehicle_id === carFilter) && (srcFilter === 'all' || r.src === srcFilter)), [rows, carFilter, srcFilter]);
@@ -130,12 +136,13 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
   const buildExport = (): ExportTable => {
     const body = [...shown].sort((a, b) => a.plate.localeCompare(b.plate) || a.date.localeCompare(b.date))
       .map(r => [r.date, r.plate, r.src === 'csl' ? 'CSL' : 'Other station', r.src === 'other' ? (r.station || '') : '', r.notes, r.litres, r.cost ?? 0]);
-    const period = fromM === toM ? monthName(fromM) : `${monthName(fromM)} to ${monthName(toM)}`;
+    const dl = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const period = sameMonth ? monthName(from.slice(0, 7)) : `${dl(from)} to ${dl(to)}`;
     const sub = [`Period: ${period}`];
     if (carFilter !== 'all') sub.push(`Vehicle: ${cars.find(c => c.id === carFilter)?.plate || ''}`);
     if (srcFilter !== 'all') sub.push(srcFilter === 'csl' ? 'Source: CSL records only' : 'Source: fuelled elsewhere only');
     return {
-      fileName: `company-vehicles-fuel-${fromM}_to_${toM}`, title: 'Company Vehicles — Fuel Consumed', subtitleLines: sub,
+      fileName: `company-vehicles-fuel-${from}_to_${to}`, title: 'Company Vehicles — Fuel Consumed', subtitleLines: sub,
       headers: ['Date', 'Vehicle', 'Source', 'Station', 'Notes', 'Litres', 'Cost (KES)'],
       body, total: ['TOTAL', '', '', '', '', shown.reduce((a, r) => a + r.litres, 0), shown.reduce((a, r) => a + (r.cost || 0), 0)],
       firstNumCol: 5, decimalCols: { 5: 1 },
@@ -219,6 +226,9 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
         </div>
 
         <div className="flex flex-wrap items-end gap-3">
+          <div><label className={labelCls}>Month</label><input type="month" value={sameMonth ? from.slice(0, 7) : ''} onChange={e => pickMonth(e.target.value)} className={inputCls} /></div>
+          <div><label className={labelCls}>From date</label><input type="date" value={from} max={to} onChange={e => e.target.value && setFrom(e.target.value)} className={inputCls} /></div>
+          <div><label className={labelCls}>To date</label><input type="date" value={to} min={from} onChange={e => e.target.value && setTo(e.target.value)} className={inputCls} /></div>
           <div><label className={labelCls}>Vehicle</label>
             <select value={carFilter} onChange={e => setCarFilter(e.target.value)} className={inputCls}><option value="all">All company vehicles</option>{cars.map(c => <option key={c.id} value={c.id}>{c.plate}</option>)}</select></div>
           <div><label className={labelCls}>Source</label>
