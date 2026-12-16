@@ -15,6 +15,7 @@ import { downloadTemplate, type TemplateName } from '@/lib/templates';
 import { withVat, VAT_MULTIPLIER } from '@/lib/vat';
 import { SHOW_TYRE_COST } from '@/lib/report-utils';
 import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
+import { CompanyFuelPanel } from '@/components/CompanyFuelPanel';
 import { dayTotals, parseSources, TRIP_NUMS, type McRate } from '@/lib/mclGrid';
 
 /* ------------------------------------------------------------------ */
@@ -73,7 +74,7 @@ const parseAmt = (v: unknown, label = 'Amount'): number => {
   return n;
 };
 
-type View = 'summary' | 'revenue' | 'truckcosts' | 'maintenance' | 'financial' | 'employment' | 'overhead' | 'miscellaneous';
+type View = 'summary' | 'revenue' | 'truckcosts' | 'maintenance' | 'financial' | 'employment' | 'overhead' | 'miscellaneous' | 'companyfuel';
 
 function EntryForm({ children, onSave, saving, color, note }: { children: ReactNode; onSave: () => void; saving: boolean; color: string; note?: ReactNode }) {
   return (
@@ -577,6 +578,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
   const tabs: { key: View; label: string }[] = [
     { key: 'summary', label: 'Truck Summary' }, { key: 'revenue', label: 'Revenue' }, { key: 'truckcosts', label: 'Insurance, Loans & Allowance' }, { key: 'maintenance', label: 'Maintenance & Truck Cost' },
     { key: 'financial', label: 'Financial Cost' }, { key: 'employment', label: 'Employment Cost' }, { key: 'overhead', label: 'Overhead Cost' }, { key: 'miscellaneous', label: 'Miscellaneous' },
+    { key: 'companyfuel', label: 'Company Vehicles Fuel' },
   ];
 
   return (
@@ -793,6 +795,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
           {view === 'employment' && costPanel('employment')}
           {view === 'overhead' && costPanel('overhead')}
           {view === 'miscellaneous' && costPanel('miscellaneous')}
+          {view === 'companyfuel' && <CompanyFuelPanel fromM={fromM} toM={toM} portalColor={portalColor} who={who} lockedSubAccount={lockedSubAccount} toast={toast} />}
         </>
       )}
 
