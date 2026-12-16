@@ -3,6 +3,7 @@ import { Fuel, Plus, Pencil, Trash2, Check, X, Download, ChevronDown } from 'luc
 import { supabase } from '@/lib/supabase';
 import { LoadingSpinner } from '@/components/Shared';
 import { isCompanyPlate } from '@/lib/companyCars';
+import { usePeriodFilter, PeriodBar } from '@/components/PeriodFilter';
 import { exportExcel, exportPdf, type ExportTable } from '@/lib/costReportExport';
 
 /* ------------------------------------------------------------------ */
@@ -21,20 +22,13 @@ type Row = {
 const inputCls = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-500';
 const labelCls = 'block text-xs font-semibold text-slate-600 mb-1';
 const num = (n: number, dp = 0) => n.toLocaleString('en-KE', { minimumFractionDigits: dp, maximumFractionDigits: dp });
-const endOfMonth = (ym: string) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
 const today = () => new Date().toLocaleDateString('en-CA');
 
-export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccount, toast }: {
-  fromM: string; toM: string; portalColor: string; who: string; lockedSubAccount?: string;
+export function CompanyFuelPanel({ portalColor, who, lockedSubAccount, toast }: {
+  portalColor: string; who: string; lockedSubAccount?: string;
   toast: (m: string, t?: 'success' | 'error') => void;
 }) {
   const [loading, setLoading] = useState(true);
-  // own period filter: a month, or any From / To dates (starts from the page's month filter)
-  const [from, setFrom] = useState(`${fromM}-01`);
-  const [to, setTo] = useState(endOfMonth(toM));
-  useEffect(() => { setFrom(`${fromM}-01`); setTo(endOfMonth(toM)); }, [fromM, toM]);
-  const sameMonth = from.slice(0, 7) === to.slice(0, 7) && from === `${from.slice(0, 7)}-01` && to === endOfMonth(from.slice(0, 7));
-  const pickMonth = (ym: string) => { if (!ym) return; setFrom(`${ym}-01`); setTo(endOfMonth(ym)); };
   const [cars, setCars] = useState<{ id: string; plate: string }[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [missingTable, setMissingTable] = useState(false);
@@ -50,7 +44,6 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
 
   const load = useCallback(async () => {
     setLoading(true);
-    const start = from, end = to;
     let vq = supabase.from('vehicles').select('id, plate_number, sub_account').order('plate_number');
     if (lockedSubAccount) vq = vq.eq('sub_account', lockedSubAccount);
     const veh = await vq;
@@ -62,8 +55,8 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
 
     const [csl, oth] = await Promise.all([
       supabase.from('sub_account_fuel').select('id, vehicle_id, refuel_date, actual_litres, total_cost, notes, sub_account')
-        .in('vehicle_id', ids).gte('refuel_date', start).lte('refuel_date', end).order('refuel_date', { ascending: false }).range(0, 4999),
-      supabase.from('company_vehicle_fuel').select('*').in('vehicle_id', ids).gte('fuel_date', start).lte('fuel_date', end).order('fuel_date', { ascending: false }).range(0, 4999),
+        .in('vehicle_id', ids).order('refuel_date', { ascending: false }).range(0, 4999),
+      supabase.from('company_vehicle_fuel').select('*').in('vehicle_id', ids).order('fuel_date', { ascending: false }).range(0, 4999),
     ]);
     if (csl.error) toast(`Fuel records could not load: ${csl.error.message}`, 'error');
     setMissingTable(!!oth.error);
@@ -81,18 +74,32 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
     ].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate));
     setRows(out);
     setLoading(false);
-  }, [from, to, lockedSubAccount, toast]);
+  }, [lockedSubAccount, toast]);
   useEffect(() => { load(); }, [load]);
 
-  const shown = useMemo(() => rows.filter(r => (carFilter === 'all' || r.vehicle_id === carFilter) && (srcFilter === 'all' || r.src === srcFilter)), [rows, carFilter, srcFilter]);
+  // same Month / Week / Day filter as the CSL Fuel page; months come from the dates that have fuel
+  const period = usePeriodFilter(useMemo(() => rows.map(r => r.date), [rows]));
+  const [pickedStart, setPickedStart] = useState(false);
+  useEffect(() => {
+    // first load: open on the current month if it has fuel, otherwise the latest month that has
+    if (pickedStart || !rows.length) return;
+    const months = Array.from(new Set(rows.map(r => r.date.slice(0, 7)))).sort();
+    const cur = new Date().toLocaleDateString('en-CA').slice(0, 7);
+    period.setMonth(months.includes(cur) ? cur : months[months.length - 1]);
+    setPickedStart(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
+  const inPeriod = useMemo(() => rows.filter(r => period.okDate(r.date)), [rows, period.month, period.week, period.day]);
+
+  const shown = useMemo(() => inPeriod.filter(r => (carFilter === 'all' || r.vehicle_id === carFilter) && (srcFilter === 'all' || r.src === srcFilter)), [inPeriod, carFilter, srcFilter]);
 
   // per vehicle: litres and cost from CSL, from elsewhere, and combined
   const perCar = useMemo(() => cars.filter(c => carFilter === 'all' || c.id === carFilter).map(c => {
-    const mine = rows.filter(r => r.vehicle_id === c.id);
+    const mine = inPeriod.filter(r => r.vehicle_id === c.id);
     const sum = (src: 'csl' | 'other', f: 'litres' | 'cost') => mine.filter(r => r.src === src).reduce((a, r) => a + (f === 'litres' ? r.litres : (r.cost || 0)), 0);
     const l1 = sum('csl', 'litres'), l2 = sum('other', 'litres'), c1 = sum('csl', 'cost'), c2 = sum('other', 'cost');
     return { ...c, cslL: l1, othL: l2, cslC: c1, othC: c2, litres: l1 + l2, cost: c1 + c2, entries: mine.length };
-  }), [cars, rows, carFilter]);
+  }), [cars, inPeriod, carFilter]);
   const tot = perCar.reduce((a, c) => ({ cslL: a.cslL + c.cslL, othL: a.othL + c.othL, litres: a.litres + c.litres, cost: a.cost + c.cost }), { cslL: 0, othL: 0, litres: 0, cost: 0 });
   const noCostEntries = shown.filter(r => r.cost == null && r.litres > 0).length;
 
@@ -132,17 +139,15 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
     load();
   };
 
-  const monthName = (ym: string) => new Date(`${ym}-01`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
   const buildExport = (): ExportTable => {
     const body = [...shown].sort((a, b) => a.plate.localeCompare(b.plate) || a.date.localeCompare(b.date))
       .map(r => [r.date, r.plate, r.src === 'csl' ? 'CSL' : 'Other station', r.src === 'other' ? (r.station || '') : '', r.notes, r.litres, r.cost ?? 0]);
-    const dl = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-    const period = sameMonth ? monthName(from.slice(0, 7)) : `${dl(from)} to ${dl(to)}`;
-    const sub = [`Period: ${period}`];
+    const period_ = period.periodLabel;
+    const sub = [`Period: ${period_}`];
     if (carFilter !== 'all') sub.push(`Vehicle: ${cars.find(c => c.id === carFilter)?.plate || ''}`);
     if (srcFilter !== 'all') sub.push(srcFilter === 'csl' ? 'Source: CSL records only' : 'Source: fuelled elsewhere only');
     return {
-      fileName: `company-vehicles-fuel-${from}_to_${to}`, title: 'Company Vehicles — Fuel Consumed', subtitleLines: sub,
+      fileName: `company-vehicles-fuel-${period_.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}`, title: 'Company Vehicles — Fuel Consumed', subtitleLines: sub,
       headers: ['Date', 'Vehicle', 'Source', 'Station', 'Notes', 'Litres', 'Cost (KES)'],
       body, total: ['TOTAL', '', '', '', '', shown.reduce((a, r) => a + r.litres, 0), shown.reduce((a, r) => a + (r.cost || 0), 0)],
       firstNumCol: 5, decimalCols: { 5: 1 },
@@ -194,6 +199,15 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
       {missingTable && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">Fuel bought elsewhere cannot be saved yet: run <code>20261216090000_company_vehicle_fuel.sql</code> in Supabase. CSL fuel is still shown.</div>}
 
       {!!cars.length && (<>
+        <div className="flex flex-wrap items-end gap-3">
+          <div><label className={labelCls}>Period</label><PeriodBar f={period} showDay /></div>
+          <div><label className={labelCls}>Vehicle</label>
+            <select value={carFilter} onChange={e => setCarFilter(e.target.value)} className={inputCls}><option value="all">All company vehicles</option>{cars.map(c => <option key={c.id} value={c.id}>{c.plate}</option>)}</select></div>
+          <div><label className={labelCls}>Source</label>
+            <select value={srcFilter} onChange={e => setSrcFilter(e.target.value as any)} className={inputCls}><option value="all">CSL and elsewhere</option><option value="csl">CSL only</option><option value="other">Elsewhere only</option></select></div>
+          {noCostEntries > 0 && <p className="pb-2 text-xs text-amber-700">{noCostEntries} entr{noCostEntries === 1 ? 'y has' : 'ies have'} no cost recorded.</p>}
+        </div>
+
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="card p-4"><p className="text-xs font-semibold text-slate-500">Total fuel</p><p className="text-xl font-bold">{num(tot.litres, 1)} L</p></div>
           <div className="card p-4"><p className="text-xs font-semibold text-slate-500">From CSL records</p><p className="text-lg font-bold">{num(tot.cslL, 1)} L</p></div>
@@ -225,22 +239,11 @@ export function CompanyFuelPanel({ fromM, toM, portalColor, who, lockedSubAccoun
           </table>
         </div>
 
-        <div className="flex flex-wrap items-end gap-3">
-          <div><label className={labelCls}>Month</label><input type="month" value={sameMonth ? from.slice(0, 7) : ''} onChange={e => pickMonth(e.target.value)} className={inputCls} /></div>
-          <div><label className={labelCls}>From date</label><input type="date" value={from} max={to} onChange={e => e.target.value && setFrom(e.target.value)} className={inputCls} /></div>
-          <div><label className={labelCls}>To date</label><input type="date" value={to} min={from} onChange={e => e.target.value && setTo(e.target.value)} className={inputCls} /></div>
-          <div><label className={labelCls}>Vehicle</label>
-            <select value={carFilter} onChange={e => setCarFilter(e.target.value)} className={inputCls}><option value="all">All company vehicles</option>{cars.map(c => <option key={c.id} value={c.id}>{c.plate}</option>)}</select></div>
-          <div><label className={labelCls}>Source</label>
-            <select value={srcFilter} onChange={e => setSrcFilter(e.target.value as any)} className={inputCls}><option value="all">CSL and elsewhere</option><option value="csl">CSL only</option><option value="other">Elsewhere only</option></select></div>
-          {noCostEntries > 0 && <p className="pb-2 text-xs text-amber-700">{noCostEntries} entr{noCostEntries === 1 ? 'y has' : 'ies have'} no cost recorded.</p>}
-        </div>
-
         <div className="card table-wrapper overflow-x-auto">
           <table className="data-table">
             <thead><tr><th>Date</th><th>Vehicle</th><th>Source</th><th>Station</th><th className="text-right">Litres</th><th className="text-right">Cost (KES)</th><th>Notes</th><th /></tr></thead>
             <tbody>
-              {shown.length === 0 && <tr><td colSpan={8} className="py-6 text-center text-slate-400">No fuel recorded for this period.</td></tr>}
+              {shown.length === 0 && <tr><td colSpan={8} className="py-6 text-center text-slate-400">No fuel recorded for {period.periodLabel}. Choose another month above.</td></tr>}
               {shown.map(r => edit?.key === r.key ? (
                 <tr key={r.key} className="bg-amber-50">
                   <td><input type="date" value={edit.date} onChange={e => setEdit({ ...edit, date: e.target.value })} className={inputCls} /></td>
