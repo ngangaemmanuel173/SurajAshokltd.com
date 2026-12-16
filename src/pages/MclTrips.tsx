@@ -351,7 +351,7 @@ export function MclTrips({ portalColor }: { portalColor: string }) {
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <Stat label="Trips" value={fmt(summary.trips)} />
             <Stat label="Tons" value={fmt(summary.tons, 2)} />
-            <Stat label="Revenue (KSh)" value={fmt(summary.revenue)} />
+            <Stat label="Revenue (KSh, incl. 16% VAT)" value={fmt(summary.revenue)} />
             <Stat label="Planned fuel (L)" value={fmt(summary.litres, 1)} />
             <div className="card p-4">
               <p className="text-xs text-slate-400">Trips by material source</p>
@@ -392,7 +392,7 @@ export function MclTrips({ portalColor }: { portalColor: string }) {
                   <th>From</th>
                   <th>To</th>
                   <th className="text-right">Tons</th>
-                  <th className="text-right">Revenue (KSh)</th>
+                  <th className="text-right">Revenue incl. VAT (KSh)</th>
                   <th className="text-right">Fuel plan (L)</th>
                   <th />
                 </tr>
@@ -501,7 +501,7 @@ export function MclTrips({ portalColor }: { portalColor: string }) {
           </div>
           <p className="text-[11px] text-slate-500 px-1">
             Each line is one trip with its own driver. Use <b>+</b> to add another trip to a day (there is no limit) and the bin to delete one.
-            Revenue = weight (tons) × the source's shipping rate for that date. Fuel plan = the source's litres per trip.
+            Revenue = weight (tons) × the source's shipping rate for that date, plus 16% VAT. Fuel plan = the source's litres per trip.
             Grey text in From / To is the usual route for the material source; type to use a different place. Press Save to keep your changes.
           </p>
         </>
