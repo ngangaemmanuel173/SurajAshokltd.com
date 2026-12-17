@@ -422,11 +422,11 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
       if (vehSub[ef.truck] !== 'csl') return toast('Uganda revenue is only for CSL trucks', 'error');
       setSaving(true);
       const { error: ue } = await supabase.from('uganda_truck_revenue').insert({
-        vehicle_id: ef.truck, period: `${ef.month}-01`, input_amount: amount, amount: withVat(amount), notes: ef.notes.trim() || null, entered_by: who,
+        vehicle_id: ef.truck, period: `${ef.month}-01`, input_amount: amount, amount, notes: ef.notes.trim() || null, entered_by: who, // Uganda revenue: NO 116% VAT, saved exactly as typed
       });
       setSaving(false);
       if (ue) return toast(/uganda_truck_revenue/.test(ue.message) ? `Run the migration 20261215120000_csl_uganda_revenue.sql in Supabase first. (${ue.message})` : ue.message, 'error');
-      toast(`Added ${kes(withVat(amount))} (incl. ${vatPct}% tax) to the truck's Uganda revenue`); setEf({ ...ef, amount: '', notes: '' }); load();
+      toast(`Added ${kes(amount)} (no VAT) to the truck's Uganda revenue`); setEf({ ...ef, amount: '', notes: '' }); load();
       return;
     }
     setSaving(true);
@@ -660,7 +660,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
               <EntryForm color={portalColor} onSave={saveRevenue} saving={saving} note={(() => {
                 const amt = Number(ef.amount);
                 const cur = d.revenue.find((r: any) => r.vehicle_id === ef.truck && String(r.period).slice(0, 7) === ef.month);
-                if (revType === 'uganda') return amt > 0 ? `${kes(amt)} × ${Math.round(VAT_MULTIPLIER * 100)}% = ${kes(withVat(amt))} will be saved as Uganda revenue for this CSL truck and month. It shows in the Uganda Trips Report and in the Truck Summary (Uganda / Both).` : 'Uganda revenue is kept apart from local revenue. Each amount is multiplied by 116% (tax inclusive) like local revenue.';
+                if (revType === 'uganda') return amt > 0 ? `${kes(amt)} will be saved as Uganda revenue for this CSL truck and month (no VAT added). It shows in the Uganda Trips Report and in the Truck Summary (Uganda / Both).` : 'Uganda revenue is kept apart from local revenue. It is saved exactly as typed: no 116% VAT is added (local revenue still gets 116%).';
                 if (!(amt > 0)) return `Each amount is multiplied by ${Math.round(VAT_MULTIPLIER * 100)}% (tax inclusive) and added to the revenue already saved for that truck and month.`;
                 return `${kes(amt)} × ${Math.round(VAT_MULTIPLIER * 100)}% = ${kes(withVat(amt))} will be added${cur ? ` to ${kes(Number(cur.amount))} → new total ${kes(Number(cur.amount) + withVat(amt))}` : ' to the truck and month'}.`;
               })()}>
@@ -718,7 +718,7 @@ export function CostReportsPage({ portalColor, lockedSubAccount }: { portalColor
                 })}
               </Table>
               <h3 className="text-sm font-bold text-slate-700">Uganda revenue (CSL)</h3>
-              <Table head={['Month', 'Truck', 'Revenue (incl. tax)', 'Typed', 'Notes', 'Entered by', '']}>
+              <Table head={['Month', 'Truck', 'Revenue (no VAT)', 'Typed', 'Notes', 'Entered by', '']}>
                 {d.ugRevenue.filter((r: any) => truck === 'all' || r.vehicle_id === truck).map((r: any) => (
                   <tr key={r.id}><td>{monthLabel(r.period)}</td><td className="font-bold">{plate[r.vehicle_id] || '—'}</td><Num v={Number(r.amount)} bold /><Num v={Number(r.input_amount)} /><td>{r.notes || '—'}</td><td>{r.entered_by || '—'}</td>
                     <td><button onClick={() => remove('uganda_truck_revenue', r.id)} className="text-slate-400 hover:text-red-600" aria-label="Delete Uganda revenue entry"><Trash2 className="h-4 w-4" /></button></td></tr>
