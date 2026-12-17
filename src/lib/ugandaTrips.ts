@@ -4,7 +4,7 @@
  *
  * Money rules
  *  - Revenue          = NOT on the trip. Sales & Reports type one figure per truck per month on the Revenue tab
- *                       (truck_revenue, already incl. tax). The report shows it per truck only.
+ *                       (uganda_truck_revenue, no VAT added). The report shows it per truck only.
  *  - Fuel             = the total for the trip (litres and KES), typed once on the Uganda trip when the truck is back.
  *                       It is NOT taken from the daily Fuel page, so do not enter it in both places.
  *  - Truck profit     = truck revenue (Revenue tab) - fuel - driver allowance - border costs - other trip costs
@@ -203,7 +203,7 @@ export function ugandaMergeDerive(merged: Record<string, any>): Record<string, a
 /* Revenue per truck (from the Revenue tab)                            */
 /* ------------------------------------------------------------------ */
 
-/** truck_revenue rows -> total revenue per vehicle id. Amounts are already tax inclusive, exactly as the Truck Profit Summary uses them. */
+/** truck_revenue rows -> total revenue per vehicle id. Uganda amounts carry no VAT. */
 export function revenueByTruck(rows: { vehicle_id: string | null; amount: number | string | null }[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const r of rows) {
