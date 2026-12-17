@@ -153,7 +153,7 @@ export function UgandaTripsReport({ portalColor }: { portalColor: string }) {
       headers: table.headers, body: table.body, total: table.total,
       firstNumCol: table.firstNumCol, profitCol: table.profitCol, decimalCols: table.decimalCols,
       notes: [
-        'Revenue is the Uganda revenue Sales & Reports entered on the Revenue tab for the truck (whole months, tax inclusive), shown in the By truck view only. Profit = revenue - fuel - driver allowances - border costs - other trip costs.',
+        'Revenue is the Uganda revenue Sales & Reports entered on the Revenue tab for the truck (whole months, no VAT added), shown in the By truck view only. Profit = revenue - fuel - driver allowances - border costs - other trip costs.',
         'Fuel = the total fuel entered on each trip. Profit is before monthly truck costs (spares, tyres, salaries, insurance, loans). Trips still on the road are counted up to today and are not in the average days.',
       ],
     };
