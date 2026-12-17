@@ -44,7 +44,8 @@ export function activeSubAccount(profileSub: string | null | undefined, fallback
   return profileSub ?? f ?? fallback;
 }
 
-const EXCLUDED_TABLES = new Set(['profiles', 'spare_part_history', 'tyre_records']);
+// uganda_truck_revenue has no sub_account column (it is CSL only), so it must not be stamped or filtered by sub-account
+const EXCLUDED_TABLES = new Set(['profiles', 'spare_part_history', 'tyre_records', 'uganda_truck_revenue']);
 
 // Trips tables that are already separate per sub-account. The table itself keeps the
 // data apart, so there is no sub_account column to filter on or to stamp on inserts.
